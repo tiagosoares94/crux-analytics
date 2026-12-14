@@ -7,7 +7,13 @@ name = "crux-analytics"
 version = "0.1.0"
 description = "Collects Chrome UX Report (CrUX) history, freezes a baseline and generates insights on subsequent periods."
 requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Tiago Soares" }]
 dependencies = []
+
+[project.urls]
+Homepage = "https://tiagosoares94.github.io/crux-analytics/"
+Repository = "https://github.com/tiagosoares94/crux-analytics"
 
 [project.optional-dependencies]
 dev = ["black>=24", "pytest>=8", "pytest-cov>=5"]
