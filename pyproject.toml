@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crux-analytics"
+version = "0.1.0"
+description = "Coleta o histórico do Chrome UX Report (CrUX), congela uma baseline e gera insights sobre os períodos seguintes."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["black>=24", "pytest>=8", "pytest-cov>=5"]
+
+[project.scripts]
+crux-analytics = "crux_analytics.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

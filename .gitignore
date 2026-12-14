@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+.coverage
+
+# Configuração e segredos locais (use config.example.toml como modelo)
+.env
+config.toml
+
+# Dados coletados e relatórios gerados
+data/*
+!data/.gitkeep
+reports/*
+!reports/.gitkeep
+
+# Configuração local do editor/assistente
+.claude/

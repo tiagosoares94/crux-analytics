@@ -1,0 +1,49 @@
+# Copie para config.toml e ajuste.
+
+[crux]
+# Nome da variável de ambiente com a chave da API (nunca coloque a chave aqui).
+api_key_env = "CRUX_API_KEY"
+# Períodos semanais pedidos à History API (máximo 40, ~10 meses).
+period_count = 40
+# PHONE, DESKTOP, TABLET ou ALL (agregado de todos os dispositivos).
+form_factors = ["PHONE", "DESKTOP"]
+# Origin = site inteiro (só esquema + domínio, sem caminho).
+origins = [
+  "https://www.example.com",
+]
+# URLs = páginas específicas (só existem no CrUX se tiverem tráfego suficiente).
+urls = [
+  # "https://www.example.com/pagina/",
+]
+
+[storage]
+database = "data/crux.sqlite"
+
+[report]
+output_dir = "reports"
+
+[analysis]
+# Piora mínima do p75 (%) contra a mediana da baseline para virar alerta.
+regression_pct = 10
+# z-score robusto (mediana/MAD) mínimo para considerar a mudança fora do ruído.
+z_threshold = 2.0
+# Quantos períodos recentes entram no cálculo de tendência.
+trend_window = 8
+# Queda (pontos percentuais) na fatia de experiências "boas" que gera alerta.
+good_share_drop_pp = 5
+# Só projeta o cruzamento de limite se ele acontecer em até N semanas.
+projection_weeks = 12
+
+# Mudanças conhecidas no site. Aparecem marcadas nos gráficos, e o relatório mede o
+# efeito comparando a janela de 28 dias anterior com a primeira janela inteira depois.
+# [[events]]
+# date = 2026-01-15
+# label = "Deploy do novo tema"
+# targets = ["https://www.example.com/pagina/"]  # opcional; padrão: todos os alvos
+
+# Antes × Depois de um conjunto de mudanças próximas (menos de 28 dias entre elas).
+# "Antes" = janela que termina antes de start; "depois" = 1ª janela inteira após end.
+# [compare]
+# label = "Novo tema + CDN"
+# start = 2026-01-15
+# end = 2026-01-29
