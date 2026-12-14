@@ -1,31 +1,32 @@
-"""Definições das métricas do CrUX e dos limites oficiais de Core Web Vitals."""
+"""CrUX metric definitions and the official Core Web Vitals thresholds."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
 
+from crux_analytics.text import num, t
+
 Status = Literal["good", "ni", "poor"]
 
-STATUS_LABELS: dict[str, str] = {
-    "good": "Bom",
-    "ni": "Precisa melhorar",
-    "poor": "Ruim",
-}
+
+def status_label(status: str | None) -> str:
+    """Rating name (good / needs improvement / poor / no data)."""
+    return t(f"status.{status or 'none'}")
 
 
 @dataclass(frozen=True)
 class MetricDef:
-    """Uma métrica do CrUX.
+    """A CrUX metric.
 
     Attributes:
-        key: Identificador curto usado no projeto (ex.: ``lcp``).
-        api_names: Nomes aceitos na resposta da API.
-        label: Nome exibido.
-        unit: ``"ms"`` para tempos ou ``""`` para métricas sem unidade (CLS).
-        good: Limite superior de "bom" (inclusive) no p75.
-        poor: Limite a partir do qual o p75 é "ruim" (exclusivo).
-        core: Se faz parte da avaliação de Core Web Vitals.
+        key: Short identifier used in the project (e.g. ``lcp``).
+        api_names: Names accepted in the API response.
+        label: Display name.
+        unit: ``"ms"`` for timings or ``""`` for unitless metrics (CLS).
+        good: Upper bound of "good" (inclusive) at p75.
+        poor: Threshold above which p75 is "poor" (exclusive).
+        core: Whether it is part of the Core Web Vitals assessment.
     """
 
     key: str
@@ -37,7 +38,7 @@ class MetricDef:
     core: bool
 
     def status(self, p75: float | None) -> Status | None:
-        """Classifica um p75 como bom, precisa melhorar ou ruim."""
+        """Rate a p75 as good, needs improvement or poor."""
         if p75 is None:
             return None
         if p75 <= self.good:
@@ -47,17 +48,17 @@ class MetricDef:
         return "poor"
 
     def format(self, value: float | None) -> str:
-        """Formata um valor da métrica para leitura humana."""
+        """Format a metric value for human reading."""
         if value is None:
             return "—"
         if self.unit == "ms":
             if abs(value) >= 1000:
-                return f"{value / 1000:.2f} s".replace(".", ",")
-            return f"{value:.0f} ms"
-        return f"{value:.2f}".replace(".", ",")
+                return f"{num(value / 1000, 2)} s"
+            return f"{num(value)} ms"
+        return num(value, 2)
 
     def format_delta(self, delta: float) -> str:
-        """Formata uma diferença absoluta com sinal."""
+        """Format an absolute difference with its sign."""
         sign = "+" if delta > 0 else "−" if delta < 0 else "±"
         return f"{sign}{self.format(abs(delta))}"
 

@@ -1,10 +1,12 @@
-"""Regenera os exemplos do README (docs/examples e docs/images) com dados fictícios.
+"""Regenerate the README examples (docs/examples and docs/images) from fictional data.
 
-Cria um site imaginário (www.example.com) com duas páginas e uma história: a performance
-piora aos poucos, uma mudança ("Novo servidor + cache de página") melhora LCP e TTFB mas
-introduz uma regressão de CLS em /produtos/, e o INP no celular está em tendência de piora.
+Creates an imaginary site (www.example.com) with two pages and a story: performance
+degrades gradually, a change ("new server + page cache") improves LCP and TTFB but
+introduces a CLS regression on the products page, and mobile INP is trending worse.
+Writes docs/examples/report.pdf, docs/examples/before-after.pdf and the docs/images/*.png
+screenshots, all in English.
 
-Uso (precisa do Google Chrome ou Chromium para gerar PDFs e imagens):
+Usage (requires Google Chrome or Chromium to render PDFs and images):
 
     python3 scripts/make_examples.py
 """
@@ -29,15 +31,15 @@ from crux_analytics.models import Period  # noqa: E402
 from crux_analytics.storage import Store  # noqa: E402
 
 TOTAL, BASELINE = 49, 40
-LAST_END = date(2026, 11, 28)  # o CrUX fecha as janelas aos sábados
+LAST_END = date(2026, 11, 28)  # CrUX closes its windows on Saturdays
 ENDS = [LAST_END - timedelta(weeks=TOTAL - 1 - i) for i in range(TOTAL)]
 EVENT = ENDS[40] + timedelta(days=3)
-EVENT_LABEL = "Novo servidor + cache de página"
-
 HOME = "https://www.example.com/"
-SHOP = "https://www.example.com/produtos/"
+SHOP = "https://www.example.com/products/"
 
-# métrica: (p75 inicial, deriva até o evento ×, efeito do evento ×, ruído, tendência final/semana)
+EVENT_LABEL = "New server + page cache"
+
+# metric: (initial p75, drift until the event ×, event effect ×, noise, final trend/week)
 PROFILES = {
     (HOME, "PHONE"): {
         "lcp": (2300, 1.30, 0.62, 0.02, 0),
@@ -71,7 +73,7 @@ PROFILES = {
 
 
 def _after_share(end: date) -> float:
-    """Fração da janela de 28 dias que fica depois do evento."""
+    """Fraction of the 28-day window that falls after the event."""
     if end < EVENT:
         return 0.0
     start = end - timedelta(days=27)
@@ -101,11 +103,11 @@ def fake_periods(seed: int = 42) -> list[Period]:
 
 
 def build_site(workdir: Path) -> Path:
-    """Cria banco + config fictícios e roda report e compare. Retorna a pasta de relatórios."""
+    """Create a fake database + config and run report and compare. Return the reports folder."""
     periods = fake_periods()
     with Store(workdir / "data" / "crux.sqlite") as store:
         store.upsert_periods(p for p in periods if p.last_date <= ENDS[BASELINE - 1])
-        for url, ff in PROFILES:
+        for url, ff in {(p.origin, p.form_factor) for p in periods}:
             store.freeze_baseline(url, ff)
         store.upsert_periods(p for p in periods if p.last_date > ENDS[BASELINE - 1])
     config = workdir / "config.toml"
@@ -116,7 +118,7 @@ def build_site(workdir: Path) -> Path:
     )
     for command in ("report", "compare"):
         if cli_main(["-c", str(config), command]) != 0:
-            raise SystemExit(f"Falha no comando {command}")
+            raise SystemExit(f"Command {command} failed")
     return workdir / "reports"
 
 
@@ -126,7 +128,7 @@ def chrome(*args: str) -> None:
         None,
     )
     if exe is None:
-        raise SystemExit("Google Chrome/Chromium não encontrado.")
+        raise SystemExit("Google Chrome/Chromium not found.")
     base = [exe, "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
             "--virtual-time-budget=5000"]
     subprocess.run([*base, *args], check=True, capture_output=True)
@@ -138,20 +140,26 @@ def main() -> None:
     images.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         reports = build_site(Path(tmp))
-        report, compare, home = (
-            (reports / n).as_uri() for n in ("latest.html", "antes-depois.html", "index.html")
-        )
         pdf = "--no-pdf-header-footer"
-        chrome(pdf, f"--print-to-pdf={examples / 'relatorio-exemplo.pdf'}", report)
-        chrome(pdf, f"--print-to-pdf={examples / 'antes-depois-exemplo.pdf'}", compare)
-        shot = "--force-device-scale-factor=1"
-        chrome(shot, "--window-size=1280,2150", f"--screenshot={images / 'report.png'}", report)
-        chrome(shot, "--window-size=1280,1150", "--blink-settings=preferredColorScheme=0",
-               f"--screenshot={images / 'report-dark.png'}", report)
-        chrome(shot, "--window-size=1280,1140", f"--screenshot={images / 'before-after.png'}",
-               compare)
-        chrome(shot, "--window-size=1280,1290", f"--screenshot={images / 'home.png'}", home)
-    print(f"\nExemplos atualizados em {examples} e {images}")
+        chrome(pdf, f"--print-to-pdf={examples / 'report.pdf'}", (reports / "latest.html").as_uri())
+        chrome(
+            pdf,
+            f"--print-to-pdf={examples / 'before-after.pdf'}",
+            (reports / "before-after.html").as_uri(),
+        )
+        _screenshots(reports, images)
+    print(f"\nExamples updated in {ROOT / 'docs'}")
+
+
+def _screenshots(reports: Path, images: Path) -> None:
+    report, compare, home = (
+        (reports / n).as_uri() for n in ("latest.html", "before-after.html", "index.html")
+    )
+    # README screenshots use the dark theme (preferredColorScheme=0 means dark).
+    shot = ("--force-device-scale-factor=1", "--blink-settings=preferredColorScheme=0")
+    chrome(*shot, "--window-size=1280,2150", f"--screenshot={images / 'report.png'}", report)
+    chrome(*shot, "--window-size=1280,1140", f"--screenshot={images / 'before-after.png'}", compare)
+    chrome(*shot, "--window-size=1280,1290", f"--screenshot={images / 'home.png'}", home)
 
 
 if __name__ == "__main__":

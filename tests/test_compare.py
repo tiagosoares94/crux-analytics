@@ -25,7 +25,7 @@ class ScenarioTest(unittest.TestCase):
         event = Event(lcp[9].last_date + timedelta(days=1), "Cache")
         s = build_scenario({(O, "PHONE"): data}, event=event)
         self.assertEqual(s.before_end, lcp[9].last_date)
-        # Primeira janela inteira depois do evento começa após a data do evento.
+        # First full window after the event starts after the event date.
         self.assertGreater(s.after_window[0], event.date)
         c = s.comparisons[0]
         self.assertEqual(c.changes["lcp"].direction, "better")
@@ -41,7 +41,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertTrue(s.pending)
         self.assertGreater(s.expected_after_end - timedelta(days=27), event.date)
         html = render_compare(s)
-        self.assertIn("aguardando dados", html)
+        self.assertIn("waiting for data", html)
         self.assertIsNone(compare_payload(s)["after_window"][0] if compare_payload(s)["after_window"] else None)
 
     def test_explicit_dates_and_cls_absolute(self):
@@ -50,7 +50,7 @@ class ScenarioTest(unittest.TestCase):
         s = build_scenario({(O, "PHONE"): data}, before=ends[2], after=ends[-1])
         cls = s.comparisons[0].changes["cls"]
         self.assertEqual(cls.direction, "better")
-        self.assertIn("−0,10", render_compare(s))
+        self.assertIn("−0.10", render_compare(s))
 
     def test_invalid_inputs(self):
         data = series([2000] * 5)

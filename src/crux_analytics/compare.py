@@ -1,8 +1,8 @@
-"""Cenário "antes × depois": compara duas janelas de 28 dias em todos os alvos.
+"""Before × After scenario: compares two 28-day windows across all targets.
 
-O CrUX só publica janelas móveis de 28 dias. Para medir uma mudança sem mistura de
-estados, o "antes" é a última janela que termina antes da mudança e o "depois" é a
-janela mais recente que começa depois dela.
+CrUX only publishes rolling 28-day windows. To measure a change without mixing
+states, "before" is the last window that ends before the change and "after" is the
+most recent window that starts after it.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from crux_analytics.analysis import cwv_pass, next_full_window_end
+from crux_analytics.text import fmt_date, t
 from crux_analytics.metrics import METRICS, MetricDef, Status
 from crux_analytics.models import Event, Period
 
@@ -20,7 +21,7 @@ STABLE_CLS = 0.02
 
 @dataclass
 class MetricChange:
-    """Uma métrica de um alvo nas duas janelas."""
+    """One metric of one target in both windows."""
 
     metric: MetricDef
     before: Period | None
@@ -28,14 +29,14 @@ class MetricChange:
 
     @property
     def delta(self) -> float | None:
-        """Diferença absoluta do p75 (depois − antes)."""
+        """Absolute p75 difference (after − before)."""
         if not self.before or not self.after or self.before.p75 is None or self.after.p75 is None:
             return None
         return self.after.p75 - self.before.p75
 
     @property
     def pct(self) -> float | None:
-        """Diferença percentual do p75."""
+        """Percentage p75 difference."""
         d = self.delta
         if d is None or not self.before or not self.before.p75:
             return None
@@ -43,7 +44,7 @@ class MetricChange:
 
     @property
     def direction(self) -> str | None:
-        """``better``, ``worse``, ``stable`` ou ``None`` sem dados."""
+        """``better``, ``worse``, ``stable``, or ``None`` when there is no data."""
         d = self.delta
         if d is None:
             return None
@@ -66,14 +67,14 @@ class MetricChange:
 
 @dataclass
 class TargetComparison:
-    """Comparação de uma origin/URL em um form factor."""
+    """Comparison of one origin/URL in one form factor."""
 
     target: str
     form_factor: str
     changes: dict[str, MetricChange] = field(default_factory=dict)
 
     def cwv(self, side: str) -> bool | None:
-        """Aprovação em Core Web Vitals no lado ``before`` ou ``after``."""
+        """Core Web Vitals pass on the ``before`` or ``after`` side."""
         return cwv_pass(
             {
                 k: (c.status_before if side == "before" else c.status_after)
@@ -84,7 +85,7 @@ class TargetComparison:
 
 @dataclass
 class Scenario:
-    """Resultado completo do antes × depois."""
+    """Full Before × After result."""
 
     label: str
     before_end: date | None
@@ -103,12 +104,12 @@ class Scenario:
 
     @property
     def pending(self) -> bool:
-        """Verdadeiro enquanto não existe janela "depois"."""
+        """True while there is no "after" window yet."""
         return self.after_end is None
 
 
 def _pick(series: list[Period], end: date | None) -> Period | None:
-    """Período mais recente com fim ≤ ``end`` e p75 publicado."""
+    """Most recent period ending ≤ ``end`` with a published p75."""
     if end is None:
         return None
     candidates = [p for p in series if p.last_date <= end and p.p75 is not None]
@@ -124,34 +125,34 @@ def build_scenario(
     span: tuple[date, date] | None = None,
     label: str | None = None,
 ) -> Scenario:
-    """Monta o cenário a partir de um evento, de um período de mudanças ou de datas.
+    """Builds the scenario from an event, a period of changes, or explicit dates.
 
     Args:
-        series: Períodos por (alvo, form factor).
-        event: Mudança a medir; define as janelas quando ``before``/``after`` são omitidos.
-        before: Fim (ou data limite) da janela "antes".
-        after: Fim (ou data limite) da janela "depois".
-        span: Primeira e última mudança de um conjunto: o "antes" termina antes da
-            primeira e o "depois" começa após a última (efeito combinado).
-        label: Título do cenário (padrão: o label do evento).
+        series: Periods by (target, form factor).
+        event: Change to measure; defines the windows when ``before``/``after`` are omitted.
+        before: End (or cutoff date) of the "before" window.
+        after: End (or cutoff date) of the "after" window.
+        span: First and last change of a set: "before" ends before the first one and
+            "after" starts after the last one (combined effect).
+        label: Scenario title (default: the event label).
 
     Raises:
-        ValueError: Se não houver evento nem datas suficientes.
+        ValueError: If there is no event and not enough dates.
     """
     all_periods = [p for ps in series.values() for p in ps if p.p75 is not None]
     if not all_periods:
-        raise ValueError("Sem dados para comparar.")
+        raise ValueError(t("cmp.err.no_data"))
     ends = sorted({p.last_date for p in all_periods})
     expected: date | None = None
 
     if span is None and event is not None:
         span = (event.date, event.date)
     if span is not None and span[1] < span[0]:
-        raise ValueError("O fim do período de mudanças precisa ser depois do início.")
+        raise ValueError(t("cmp.err.span"))
 
     if before is None:
         if span is None:
-            raise ValueError("Informe um evento ou a data do 'antes'.")
+            raise ValueError(t("cmp.err.need_before"))
         prior = [d for d in ends if d < span[0]]
         before = prior[-1] if prior else None
     else:
@@ -170,9 +171,9 @@ def build_scenario(
         after = ends[-1]
 
     if before is None:
-        raise ValueError("Não há período anterior à data pedida.")
+        raise ValueError(t("cmp.err.no_before"))
     if after is not None and after <= before:
-        raise ValueError("A janela 'depois' precisa terminar depois da janela 'antes'.")
+        raise ValueError(t("cmp.err.order"))
 
     comparisons = []
     for (target, ff), periods in series.items():
@@ -185,9 +186,9 @@ def build_scenario(
 
     title = label or (event.label if event else None)
     if title and span and span[0] != span[1]:
-        label = f"{title} ({span[0].strftime('%d/%m/%Y')} – {span[1].strftime('%d/%m/%Y')})"
+        label = f"{title} ({fmt_date(span[0])} – {fmt_date(span[1])})"
     elif title and span:
-        label = f"{title} ({span[0].strftime('%d/%m/%Y')})"
+        label = f"{title} ({fmt_date(span[0])})"
     else:
-        label = title or "Comparação entre períodos"
+        label = title or t("cmp.label.default")
     return Scenario(label, before, after, expected, comparisons, event)

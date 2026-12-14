@@ -1,4 +1,4 @@
-"""Cliente da CrUX History API."""
+"""CrUX History API client."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import date
 from typing import Any
 
+from crux_analytics.text import t
 from crux_analytics.metrics import METRICS_BY_API_NAME
 from crux_analytics.models import Period
 
@@ -19,11 +20,11 @@ RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
 
 class CruxError(Exception):
-    """Falha ao consultar a CrUX API."""
+    """Failed to query the CrUX API."""
 
 
 class CruxNotFoundError(CruxError):
-    """O CrUX não tem dados suficientes para a origin/form factor pedidos."""
+    """CrUX does not have enough data for the requested origin/form factor."""
 
 
 def _to_float(value: Any) -> float | None:
@@ -41,15 +42,15 @@ def _to_date(raw: dict[str, int]) -> date:
 
 
 def parse_history(payload: dict[str, Any], origin: str, form_factor: str) -> list[Period]:
-    """Converte a resposta da History API em uma lista de :class:`Period`.
+    """Converts a History API response into a list of :class:`Period`.
 
     Args:
-        payload: JSON retornado por ``records:queryHistoryRecord``.
-        origin: Origin consultada.
-        form_factor: Form factor consultado (``ALL`` quando omitido na requisição).
+        payload: JSON returned by ``records:queryHistoryRecord``.
+        origin: Queried origin.
+        form_factor: Queried form factor (``ALL`` when omitted from the request).
 
     Returns:
-        Um :class:`Period` por métrica conhecida e por período de coleta.
+        One :class:`Period` per known metric and per collection period.
     """
     record = payload.get("record", {})
     periods_raw = record.get("collectionPeriods", [])
@@ -96,25 +97,25 @@ def fetch_history(
     opener: Callable[..., Any] = urllib.request.urlopen,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[Period]:
-    """Busca o histórico semanal de uma origin (ou URL) na CrUX History API.
+    """Fetches the weekly history of an origin (or URL) from the CrUX History API.
 
     Args:
-        origin: Origin ou URL a consultar.
-        form_factor: ``PHONE``, ``DESKTOP``, ``TABLET`` ou ``ALL``.
-        api_key: Chave da API do Google Cloud com a CrUX API habilitada.
-        period_count: Quantos períodos semanais pedir (1–40).
-        kind: ``"origin"`` para o site inteiro ou ``"url"`` para uma página.
-        timeout: Timeout de cada requisição, em segundos.
-        max_retries: Tentativas extras para erros transitórios (429/5xx).
-        opener: Injeção de dependência para testes.
-        sleep: Injeção de dependência para testes.
+        origin: Origin or URL to query.
+        form_factor: ``PHONE``, ``DESKTOP``, ``TABLET`` or ``ALL``.
+        api_key: Google Cloud API key with the CrUX API enabled.
+        period_count: How many weekly periods to request (1–40).
+        kind: ``"origin"`` for the whole site or ``"url"`` for a single page.
+        timeout: Timeout for each request, in seconds.
+        max_retries: Extra attempts for transient errors (429/5xx).
+        opener: Dependency injection for tests.
+        sleep: Dependency injection for tests.
 
     Raises:
-        CruxNotFoundError: Se não houver dados para a combinação pedida.
-        CruxError: Para qualquer outra falha.
+        CruxNotFoundError: If there is no data for the requested combination.
+        CruxError: For any other failure.
     """
     if kind not in ("origin", "url"):
-        raise ValueError(f"kind inválido: {kind}")
+        raise ValueError(f"invalid kind: {kind}")
     body: dict[str, Any] = {kind: origin, "collectionPeriodCount": period_count}
     if form_factor != "ALL":
         body["formFactor"] = form_factor
@@ -133,16 +134,16 @@ def fetch_history(
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise CruxNotFoundError(
-                    f"Sem dados no CrUX para {origin} ({form_factor})."
+                    t("api.not_found", target=origin, ff=form_factor)
                 ) from exc
             if exc.code in RETRYABLE_STATUS and attempt < max_retries:
                 sleep(2**attempt)
                 continue
             detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise CruxError(f"HTTP {exc.code} ao consultar {origin}: {detail}") from exc
+            raise CruxError(t("api.http", code=exc.code, target=origin, detail=detail)) from exc
         except urllib.error.URLError as exc:
             if attempt < max_retries:
                 sleep(2**attempt)
                 continue
-            raise CruxError(f"Falha de rede ao consultar {origin}: {exc.reason}") from exc
-    raise CruxError("Número máximo de tentativas excedido.")  # pragma: no cover
+            raise CruxError(t("api.network", target=origin, reason=exc.reason)) from exc
+    raise CruxError(t("api.retries"))  # pragma: no cover

@@ -1,13 +1,13 @@
-"""Comparação dos períodos recentes com a baseline e geração de insights.
+"""Compares recent periods against the baseline and generates insights.
 
-Dois modos:
+Two modes:
 
-* **monitoramento** — existem períodos coletados depois da baseline congelada.
-  O período mais recente é comparado com todos os períodos da baseline.
-* **inicial** — ainda não há períodos novos. O período mais recente da baseline é
-  comparado com os períodos anteriores que *não se sobrepõem* à sua janela de 28 dias
-  (as janelas semanais do CrUX se sobrepõem, então comparar com as vizinhas
-  esconderia mudanças).
+* **monitoring** — there are periods collected after the frozen baseline.
+  The most recent period is compared against all baseline periods.
+* **initial** — there are no new periods yet. The most recent baseline period is
+  compared against earlier periods that *do not overlap* its 28-day window
+  (CrUX weekly windows overlap, so comparing against neighboring ones
+  would hide changes).
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from itertools import combinations
 from typing import Literal
 
 from crux_analytics.config import AnalysisConfig
-from crux_analytics.metrics import CORE_METRICS, METRICS, STATUS_LABELS, MetricDef, Status
+from crux_analytics.text import fmt_date, num, t
+from crux_analytics.metrics import CORE_METRICS, METRICS, MetricDef, Status, status_label
 from crux_analytics.models import Baseline, Event, Period
 
 Severity = Literal["critical", "serious", "warning", "good", "info"]
@@ -29,7 +30,7 @@ MAD_TO_SIGMA = 1.4826
 
 @dataclass(frozen=True)
 class Insight:
-    """Uma observação acionável sobre uma série."""
+    """An actionable observation about a series."""
 
     severity: Severity
     title: str
@@ -39,7 +40,7 @@ class Insight:
 
 @dataclass
 class MetricSummary:
-    """Estatísticas de uma métrica comparando o período atual com a referência."""
+    """Statistics for one metric, comparing the current period with the reference."""
 
     metric: MetricDef
     series: list[Period]
@@ -59,7 +60,7 @@ class MetricSummary:
 
 @dataclass
 class SeriesAnalysis:
-    """Resultado da análise de uma origin em um form factor."""
+    """Analysis result for one origin in one form factor."""
 
     origin: str
     form_factor: str
@@ -76,13 +77,13 @@ class SeriesAnalysis:
 
 
 def theil_sen_slope(points: list[tuple[float, float]]) -> float | None:
-    """Inclinação de Theil-Sen (mediana das inclinações entre pares); robusta a outliers."""
+    """Theil-Sen slope (median of pairwise slopes); robust to outliers."""
     slopes = [(y2 - y1) / (x2 - x1) for (x1, y1), (x2, y2) in combinations(points, 2) if x2 != x1]
     return statistics.median(slopes) if slopes else None
 
 
 def cwv_pass(statuses: dict[str, Status | None]) -> bool | None:
-    """Avaliação de Core Web Vitals: passa se LCP, INP e CLS estiverem bons no p75."""
+    """Core Web Vitals assessment: passes if LCP, INP and CLS are all good at p75."""
     values = [statuses.get(m.key) for m in CORE_METRICS]
     if any(v is None for v in values):
         return None
@@ -145,8 +146,8 @@ def _metric_insights(s: MetricSummary, cfg: AnalysisConfig) -> list[Insight]:
             out.append(
                 Insight(
                     "info",
-                    f"{m.label}: sem dados no período atual",
-                    "O CrUX não publicou p75 para esta janela (tráfego insuficiente).",
+                    t("ins.no_data.title", metric=m.label),
+                    t("ins.no_data.detail"),
                     m.key,
                 )
             )
@@ -156,59 +157,81 @@ def _metric_insights(s: MetricSummary, cfg: AnalysisConfig) -> list[Insight]:
     ref_fmt = m.format(s.ref_median)
     rank = {"good": 0, "ni": 1, "poor": 2}
 
-    # 1. Mudança de faixa (bom / precisa melhorar / ruim).
+    # 1. Rating change (good / needs improvement / poor).
     if s.status_ref and s.status_current and s.status_ref != s.status_current:
         worse = rank[s.status_current] > rank[s.status_ref]
         out.append(
             Insight(
                 ("critical" if s.status_current == "poor" else "serious") if worse else "good",
-                f"{m.label} {'caiu' if worse else 'subiu'} para "
-                f"“{STATUS_LABELS[s.status_current]}”",
-                f"p75 foi de {ref_fmt} (mediana da baseline, "
-                f"“{STATUS_LABELS[s.status_ref]}”) para {cur_fmt}.",
+                t(
+                    "ins.band.worse" if worse else "ins.band.better",
+                    metric=m.label,
+                    status=status_label(s.status_current),
+                ),
+                t(
+                    "ins.band.detail",
+                    ref=ref_fmt,
+                    ref_status=status_label(s.status_ref),
+                    cur=cur_fmt,
+                ),
                 m.key,
             )
         )
 
-    # 2. Variação significativa dentro da mesma faixa.
+    # 2. Significant shift within the same rating.
     elif s.delta_pct is not None and abs(s.delta_pct) >= cfg.regression_pct:
         beyond_noise = s.z_score is None or abs(s.z_score) >= cfg.z_threshold
         if beyond_noise:
             worse = s.delta_pct > 0
-            z_txt = f", z = {s.z_score:+.1f}".replace(".", ",") if s.z_score is not None else ""
+            z_txt = (
+                f", z = {'+' if s.z_score >= 0 else '−'}{num(abs(s.z_score), 1)}"
+                if s.z_score is not None
+                else ""
+            )
             severity: Severity = (
                 ("warning" if s.status_current == "good" else "serious") if worse else "good"
             )
-            # CLS é publicado com 2 casas; percentual sobre valores ~0 engana.
+            # CLS is published with 2 decimals; a percentage of values near 0 is misleading.
             amount = (
                 f"{abs(s.delta_pct):.0f}%" if m.unit else m.format(abs(s.delta_abs or 0))
             )
             out.append(
                 Insight(
                     severity,
-                    f"{m.label} {'piorou' if worse else 'melhorou'} {amount} contra a baseline",
-                    f"p75 {cur_fmt} vs. mediana {ref_fmt} "
-                    f"({m.format_delta(s.delta_abs or 0)}{z_txt}).",
+                    t(
+                        "ins.shift.worse" if worse else "ins.shift.better",
+                        metric=m.label,
+                        amount=amount,
+                    ),
+                    t(
+                        "ins.shift.detail",
+                        cur=cur_fmt,
+                        ref=ref_fmt,
+                        delta=m.format_delta(s.delta_abs or 0),
+                        z=z_txt,
+                    ),
                     m.key,
                 )
             )
 
-    # 3. Queda na fatia de experiências boas.
+    # 3. Drop in the share of good experiences.
     if s.good_share_ref is not None and s.current.good is not None:
         drop_pp = (s.good_share_ref - s.current.good) * 100
         if drop_pp >= cfg.good_share_drop_pp:
             out.append(
                 Insight(
                     "warning",
-                    f"{m.label}: {f'{drop_pp:.1f}'.replace('.', ',')} p.p. a menos de "
-                    "experiências boas",
-                    f"{s.current.good * 100:.0f}% boas agora vs. "
-                    f"{s.good_share_ref * 100:.0f}% na baseline.",
+                    t("ins.good_drop.title", metric=m.label, pp=num(drop_pp, 1)),
+                    t(
+                        "ins.good_drop.detail",
+                        now=f"{s.current.good * 100:.0f}",
+                        ref=f"{s.good_share_ref * 100:.0f}",
+                    ),
                     m.key,
                 )
             )
 
-    # 4. Tendência que projeta cruzar o próximo limite.
+    # 4. Trend projected to cross the next threshold.
     if (
         s.weeks_to_threshold is not None
         and 0 < s.weeks_to_threshold <= cfg.projection_weeks
@@ -218,9 +241,13 @@ def _metric_insights(s: MetricSummary, cfg: AnalysisConfig) -> list[Insight]:
         out.append(
             Insight(
                 "warning",
-                f"{m.label} em tendência de piora",
-                f"Subindo cerca de {m.format(s.trend_per_week)}/semana. Nesse ritmo passa de "
-                f"{m.format(threshold)} em ~{s.weeks_to_threshold:.0f} semana(s).",
+                t("ins.trend.title", metric=m.label),
+                t(
+                    "ins.trend.detail",
+                    rate=m.format(s.trend_per_week),
+                    threshold=m.format(threshold),
+                    n=max(1, round(s.weeks_to_threshold)),
+                ),
                 m.key,
             )
         )
@@ -228,7 +255,7 @@ def _metric_insights(s: MetricSummary, cfg: AnalysisConfig) -> list[Insight]:
 
 
 def next_full_window_end(latest_end: date, event_day: date) -> date:
-    """Fim do primeiro período semanal cuja janela de 28 dias começa depois do evento."""
+    """End of the first weekly period whose 28-day window starts after the event."""
     end = latest_end
     while end - timedelta(days=27) <= event_day:
         end += timedelta(weeks=1)
@@ -238,13 +265,13 @@ def next_full_window_end(latest_end: date, event_day: date) -> date:
 def event_insights(
     event: Event, summaries: dict[str, MetricSummary], cfg: AnalysisConfig
 ) -> list[Insight]:
-    """Mede o efeito de um evento comparando janelas inteiras antes e depois dele.
+    """Measures an event's effect by comparing full windows before and after it.
 
-    "Antes" é o último período cuja janela termina antes do evento; "depois" é o período
-    mais recente cuja janela começa após o evento. Janelas que contêm o dia do evento
-    misturam os dois estados e são ignoradas.
+    "Before" is the last period whose window ends before the event; "after" is the most
+    recent period whose window starts after the event. Windows that contain the event day
+    mix both states and are ignored.
     """
-    when = event.date.strftime("%d/%m/%Y")
+    when = fmt_date(event.date)
     all_series = [p for s in summaries.values() for p in s.series]
     if not all_series:
         return []
@@ -275,19 +302,16 @@ def event_insights(
         return [
             Insight(
                 "info",
-                f"“{event.label}” ({when}): aguardando dados",
-                f"O primeiro período de 28 dias inteiro depois da mudança termina em "
-                f"{full_end.strftime('%d/%m/%Y')} e deve aparecer na API alguns dias depois. "
-                "Até lá, os períodos misturam os dois estados.",
+                t("ins.event.waiting.title", label=event.label, date=when),
+                t("ins.event.waiting.detail", end=fmt_date(full_end)),
             )
         ]
     if not changes:
         return [
             Insight(
                 "info",
-                f"“{event.label}” ({when}): sem efeito significativo",
-                f"Nenhuma métrica mudou {cfg.regression_pct:.0f}% ou mais entre a janela "
-                "anterior e a posterior ao evento.",
+                t("ins.event.none.title", label=event.label, date=when),
+                t("ins.event.none.detail", pct=f"{cfg.regression_pct:.0f}"),
             )
         ]
     worse = any(pct > 0 for *_, pct in changes)
@@ -299,8 +323,8 @@ def event_insights(
     return [
         Insight(
             "warning" if worse else "good",
-            f"Efeito de “{event.label}” ({when})",
-            "Janela anterior vs. posterior ao evento: " + "; ".join(parts) + ".",
+            t("ins.event.effect.title", label=event.label, date=when),
+            t("ins.event.effect.detail", parts="; ".join(parts)),
         )
     ]
 
@@ -313,15 +337,15 @@ def analyze_series(
     cfg: AnalysisConfig,
     events: tuple[Event, ...] = (),
 ) -> SeriesAnalysis:
-    """Analisa uma série (origin × form factor).
+    """Analyzes one series (origin × form factor).
 
     Args:
-        origin: Origin analisada.
-        form_factor: Form factor analisado.
-        periods: Todos os períodos armazenados da série.
-        baseline: Baseline congelada, ou ``None`` para tratar tudo como baseline.
-        cfg: Parâmetros dos detectores.
-        events: Mudanças conhecidas; as que valem para a origin são anotadas e medidas.
+        origin: Origin being analyzed.
+        form_factor: Form factor being analyzed.
+        periods: All stored periods for the series.
+        baseline: Frozen baseline, or ``None`` to treat everything as baseline.
+        cfg: Detector parameters.
+        events: Known changes; those that apply to the origin are annotated and measured.
     """
     by_metric: dict[str, list[Period]] = {}
     for p in sorted(periods, key=lambda p: p.last_date):
@@ -368,16 +392,16 @@ def analyze_series(
         result.insights.append(
             Insight(
                 "critical",
-                "Core Web Vitals deixou de passar",
-                "Na baseline LCP, INP e CLS estavam bons no p75; no período atual não estão mais.",
+                t("ins.cwv_lost.title"),
+                t("ins.cwv_lost.detail"),
             )
         )
     elif result.cwv_pass_ref is False and result.cwv_pass_current is True:
         result.insights.append(
             Insight(
                 "good",
-                "Core Web Vitals passou a ser aprovado",
-                "LCP, INP e CLS estão todos bons no p75 do período atual.",
+                t("ins.cwv_gained.title"),
+                t("ins.cwv_gained.detail"),
             )
         )
     result.events = [e for e in events if e.applies_to(origin)]
@@ -387,8 +411,8 @@ def analyze_series(
         result.insights.append(
             Insight(
                 "info",
-                "Sem mudanças significativas",
-                "Nenhuma métrica saiu do padrão da baseline no período atual.",
+                t("ins.stable.title"),
+                t("ins.stable.detail"),
             )
         )
     result.insights.sort(key=lambda i: SEVERITY_ORDER[i.severity])
@@ -396,7 +420,7 @@ def analyze_series(
 
 
 def compare_form_factors(analyses: list[SeriesAnalysis], ratio: float = 1.5) -> list[Insight]:
-    """Destaca métricas em que o celular está muito pior que o desktop na mesma origin."""
+    """Flags metrics where phone is much worse than desktop on the same origin."""
     phone = next((a for a in analyses if a.form_factor == "PHONE"), None)
     desktop = next((a for a in analyses if a.form_factor == "DESKTOP"), None)
     if phone is None or desktop is None:
@@ -413,9 +437,8 @@ def compare_form_factors(analyses: list[SeriesAnalysis], ratio: float = 1.5) -> 
             out.append(
                 Insight(
                     "info",
-                    f"{metric.label} no celular é {pv / dv:.1f}× o do desktop".replace(".", ","),
-                    f"Celular {metric.format(pv)} vs. desktop {metric.format(dv)}. "
-                    "A otimização deve priorizar dispositivos móveis.",
+                    t("ins.mobile.title", metric=metric.label, ratio=num(pv / dv, 1)),
+                    t("ins.mobile.detail", phone=metric.format(pv), desktop=metric.format(dv)),
                     metric.key,
                 )
             )

@@ -1,4 +1,4 @@
-"""Geração do relatório HTML autocontido (sem dependências externas)."""
+"""Self-contained HTML report generation (no external dependencies)."""
 
 from __future__ import annotations
 
@@ -10,41 +10,47 @@ from html import escape
 from typing import Any
 
 from crux_analytics.analysis import Insight, MetricSummary, SeriesAnalysis
-from crux_analytics.metrics import METRICS, STATUS_LABELS, MetricDef
+from crux_analytics.text import fmt_date, fmt_datetime, fmt_month, num, t
+from crux_analytics.metrics import METRICS, MetricDef, status_label
 from crux_analytics.index_page import NAV_CSS, THEME_HEAD, render_nav
 from crux_analytics.models import Event
 
-PRINT_BUTTON = '<button type="button" class="print-btn" data-print>Exportar PDF</button>'
+SEVERITIES = ("critical", "serious", "warning", "good", "info")
+
+
+def print_button() -> str:
+    """The "Export PDF" button."""
+    return f'<button type="button" class="print-btn" data-print>{t("print")}</button>'
+
+
 PRINT_JS = (
     "document.querySelectorAll('[data-print]').forEach(function(b){"
     "b.addEventListener('click',function(){window.print();});});"
 )
 
-MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
-SEVERITY_LABELS = {
-    "critical": "Crítico",
-    "serious": "Alto",
-    "warning": "Atenção",
-    "good": "Positivo",
-    "info": "Info",
-}
-FORM_FACTOR_LABELS = {"PHONE": "Celular", "DESKTOP": "Desktop", "TABLET": "Tablet", "ALL": "Todos"}
-MODE_LABELS = {
-    "monitoring": "Monitoramento",
-    "initial": "Inicial (sem períodos novos ainda)",
-    "empty": "Sem dados",
-}
+
+
+def severity_label(severity: str) -> str:
+    return t(f"severity.{severity}")
+
+
+def ff_label(form_factor: str) -> str:
+    """Device name (Mobile, Desktop...)."""
+    if form_factor in ("PHONE", "DESKTOP", "TABLET", "ALL"):
+        return t(f"ff.{form_factor}")
+    return form_factor
+
+
+def mode_label(mode: str) -> str:
+    return t(f"mode.{mode}")
+
 
 W, H = 600, 220
 PAD_L, PAD_R, PAD_T, PAD_B = 56, 14, 14, 26
 
 
 def _d(value: date) -> str:
-    return f"{value.day:02d}/{value.month:02d}/{value.year}"
-
-
-def _month(value: date) -> str:
-    return f"{MONTHS[value.month - 1]}/{value.year % 100:02d}"
+    return fmt_date(value)
 
 
 def _pct(value: float | None) -> str:
@@ -63,10 +69,10 @@ def _nice_step(raw: float) -> float:
 def _tick_label(metric: MetricDef, value: float, top: float) -> str:
     if metric.unit == "ms" and top >= 2000:
         text = f"{value / 1000:.1f}".rstrip("0").rstrip(".")
-        return f"{text.replace('.', ',')} s"
+        return f"{num(float(text), 1 if '.' in text else 0)} s"
     if metric.unit == "ms":
-        return f"{value:.0f} ms"
-    return f"{value:.2f}".replace(".", ",")
+        return f"{num(value)} ms"
+    return num(value, 2)
 
 
 def _chart(
@@ -76,7 +82,7 @@ def _chart(
     series = s.series
     values = [p.p75 for p in series if p.p75 is not None]
     if len(values) < 2:
-        return '<p class="empty">Dados insuficientes para o gráfico.</p>'
+        return f'<p class="empty">{t("rep.chart.empty")}</p>'
 
     d0, d1 = series[0].last_date, series[-1].last_date
     span = max((d1 - d0).days, 1)
@@ -91,16 +97,16 @@ def _chart(
         return PAD_T + (1 - v / top) * (H - PAD_T - PAD_B)
 
     parts: list[str] = []
-    # Região dos períodos após a baseline.
+    # Region of the periods after the baseline.
     if baseline_end and d1 > baseline_end:
         bx = x(baseline_end)
         parts.append(
             f'<rect class="new-region" x="{bx:.1f}" y="{PAD_T}" '
             f'width="{W - PAD_R - bx:.1f}" height="{H - PAD_T - PAD_B}"/>'
             f'<text class="region-label" x="{W - PAD_R - 4}" y="{H - PAD_B - 6}" '
-            'text-anchor="end">novos</text>'
+            f'text-anchor="end">{t("rep.chart.new")}</text>'
         )
-    # Grade e rótulos do eixo Y.
+    # Y-axis grid and labels.
     tick = 0.0
     while tick <= top + 1e-9:
         ty = y(tick)
@@ -111,15 +117,18 @@ def _chart(
             f"{_tick_label(m, tick, top)}</text>"
         )
         tick += step
-    # Rótulos do eixo X (até 6 meses).
+    # X-axis labels (up to 6 months).
     labels = [p.last_date for p in series]
     every = max(1, math.ceil(len(labels) / 6))
     for d in labels[::every]:
         parts.append(
-            f'<text class="tick" x="{x(d):.1f}" y="{H - 6}" text-anchor="middle">{_month(d)}</text>'
+            f'<text class="tick" x="{x(d):.1f}" y="{H - 6}" text-anchor="middle">{fmt_month(d)}</text>'
         )
-    # Limites de Core Web Vitals.
-    for value, cls, text in ((m.good, "thr-good", "bom"), (m.poor, "thr-poor", "ruim")):
+    # Core Web Vitals thresholds.
+    for value, cls, text in (
+        (m.good, "thr-good", t("rep.chart.good")),
+        (m.poor, "thr-poor", t("rep.chart.poor")),
+    ):
         if value <= top:
             ty = y(value)
             op = "≤" if cls == "thr-good" else ">"
@@ -128,16 +137,16 @@ def _chart(
                 f'<text class="thr-label" x="{PAD_L + 4}" y="{ty - 5:.1f}">'
                 f"{text} {op} {m.format(value)}</text>"
             )
-    # Mediana da referência.
+    # Reference median.
     if s.ref_median is not None and s.reference:
         rx1, rx2 = x(s.reference[0].last_date), x(s.reference[-1].last_date)
         ry = y(s.ref_median)
         parts.append(
             f'<line class="median" x1="{rx1:.1f}" x2="{rx2:.1f}" y1="{ry:.1f}" y2="{ry:.1f}"/>'
             f'<text class="median-label" x="{rx2 - 4:.1f}" y="{ry + 14:.1f}" text-anchor="end">'
-            f"mediana base {m.format(s.ref_median)}</text>"
+            f"{t('rep.chart.median', value=m.format(s.ref_median))}</text>"
         )
-    # Eventos conhecidos (numerados; a legenda fica abaixo dos gráficos).
+    # Known events (numbered; the legend goes below the charts).
     for n, ev in enumerate(events, 1):
         if d0 <= ev.date <= d1:
             ex = x(ev.date)
@@ -146,7 +155,7 @@ def _chart(
                 f'y2="{H - PAD_B}"/><text class="event-label" x="{ex + 3:.1f}" '
                 f'y="{PAD_T + 10}">{n}</text>'
             )
-    # Linha da série (quebra onde falta dado).
+    # Series line (breaks where data is missing).
     segments: list[list[str]] = [[]]
     for p in series:
         if p.p75 is None:
@@ -179,7 +188,7 @@ def _chart(
         }
         for p in series
     ]
-    title = f"{m.label}: p75 por período de 28 dias"
+    title = t("rep.chart.title", metric=m.label)
     return (
         f'<div class="chart" data-points="{escape(json.dumps(points))}">'
         f'<svg viewBox="0 0 {W} {H}" role="img" aria-labelledby="{chart_id}-t">'
@@ -193,9 +202,7 @@ def _chart(
 
 
 def _status_chip(status: str | None) -> str:
-    if status is None:
-        return '<span class="chip"><i class="dot-none"></i>Sem dados</span>'
-    return f'<span class="chip"><i class="dot-{status}"></i>{STATUS_LABELS[status]}</span>'
+    return f'<span class="chip"><i class="dot-{status or "none"}"></i>{status_label(status)}</span>'
 
 
 def _distribution(good: float | None, ni: float | None, poor: float | None) -> str:
@@ -205,7 +212,7 @@ def _distribution(good: float | None, ni: float | None, poor: float | None) -> s
         f'<span class="seg seg-{cls}" style="flex-grow:{max(v, 0.0001):.4f}"></span>'
         for cls, v in (("good", good), ("ni", ni), ("poor", poor))
     )
-    label = f"Bom {_pct(good)}, precisa melhorar {_pct(ni)}, ruim {_pct(poor)}"
+    label = t("rep.dist", good=_pct(good), ni=_pct(ni), poor=_pct(poor))
     return f'<div class="dist" role="img" aria-label="{label}" title="{label}">{segs}</div>'
 
 
@@ -218,12 +225,15 @@ def _tile(s: MetricSummary) -> str:
         arrow = "▲" if worse else "▼" if s.delta_pct < 0 else "●"
         cls = "worse" if worse else "better" if s.delta_pct < 0 else ""
         delta = (
-            f'<div class="delta {cls}">{arrow} {s.delta_pct:+.0f}%'.replace(".", ",")
-            + f' <span>vs. mediana base {m.format(s.ref_median)}</span></div>'
+            f'<div class="delta {cls}">{arrow} {s.delta_pct:+.0f}%'
+            + f' <span>{t("rep.tile.vs", value=m.format(s.ref_median))}</span></div>'
         )
     good_line = ""
     if cur is not None and cur.good is not None:
-        good_line = f'<div class="sub">{_pct(cur.good)} boas · base {_pct(s.good_share_ref)}</div>'
+        good_line = (
+            f'<div class="sub">{t("rep.tile.good", now=_pct(cur.good), ref=_pct(s.good_share_ref))}'
+            "</div>"
+        )
     core = '<span class="core">CWV</span>' if m.core else ""
     return (
         f'<div class="tile"><div class="tile-head"><span class="tile-label">{m.label}{core}</span>'
@@ -236,7 +246,7 @@ def _tile(s: MetricSummary) -> str:
 def _insights(items: Iterable[Insight]) -> str:
     rows = "".join(
         f'<li class="insight"><span class="sev"><i class="sev-{i.severity}"></i>'
-        f"{SEVERITY_LABELS[i.severity]}</span><div><strong>{escape(i.title)}</strong>"
+        f"{severity_label(i.severity)}</span><div><strong>{escape(i.title)}</strong>"
         f"<p>{escape(i.detail)}</p></div></li>"
         for i in items
     )
@@ -248,7 +258,9 @@ def _table(a: SeriesAnalysis) -> str:
     cols = [m for m in METRICS if m.key in a.summaries]
     lookup = {(p.metric, p.last_date): p for s in a.summaries.values() for p in s.series}
     end = a.baseline.end_date if a.baseline else None
-    head = "".join(f"<th>{m.label} p75</th><th>{m.label} % bom</th>" for m in cols)
+    head = "".join(
+        f"<th>{m.label} p75</th><th>{t('rep.table.good', metric=m.label)}</th>" for m in cols
+    )
     body = []
     for d in dates:
         cells = []
@@ -257,11 +269,12 @@ def _table(a: SeriesAnalysis) -> str:
             cells.append(
                 f"<td>{m.format(p.p75 if p else None)}</td><td>{_pct(p.good if p else None)}</td>"
             )
-        tag = "novo" if end and d > end else "base"
+        tag = t("rep.table.new") if end and d > end else t("rep.table.base")
         body.append(f"<tr><td>{_d(d)}</td><td>{tag}</td>{''.join(cells)}</tr>")
     return (
-        '<details class="data"><summary>Tabela de dados</summary><div class="table-wrap">'
-        f"<table><thead><tr><th>Fim do período</th><th>Grupo</th>{head}</tr></thead>"
+        f'<details class="data"><summary>{t("rep.table")}</summary><div class="table-wrap">'
+        f"<table><thead><tr><th>{t('rep.table.end')}</th><th>{t('rep.table.group')}</th>"
+        f"{head}</tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table></div></details>"
     )
 
@@ -270,9 +283,10 @@ def _events(a: SeriesAnalysis) -> str:
     if not a.events:
         return ""
     last = max((p.last_date for s in a.summaries.values() for p in s.series), default=None)
+    after = f' <span>{t("rep.event.after")}</span>'
     items = "".join(
         f"<li><b>{n}</b> {_d(ev.date)} — {escape(ev.label)}"
-        f"{' <span>(depois do último período)</span>' if last and ev.date > last else ''}</li>"
+        f"{after if last and ev.date > last else ''}</li>"
         for n, ev in enumerate(a.events, 1)
     )
     return f'<ol class="events">{items}</ol>'
@@ -280,42 +294,54 @@ def _events(a: SeriesAnalysis) -> str:
 
 def _panel(a: SeriesAnalysis, extra: list[Insight], panel_id: str, hidden: bool) -> str:
     if a.mode == "empty":
-        return f'<div class="panel" id="{panel_id}" {"hidden" if hidden else ""}><p class="empty">Sem dados.</p></div>'
+        return (
+            f'<div class="panel" id="{panel_id}" {"hidden" if hidden else ""}>'
+            f'<p class="empty">{t("rep.no_data")}</p></div>'
+        )
     end = a.baseline.end_date if a.baseline else None
     cur = a.current_window
     ref = a.reference_window
-    ctx = [f"<b>Modo:</b> {MODE_LABELS[a.mode]}"]
+    ctx = [f"<b>{t('rep.ctx.mode')}</b> {mode_label(a.mode)}"]
     if cur:
-        ctx.append(f"<b>Período atual:</b> {_d(cur[0])} – {_d(cur[1])}")
+        ctx.append(f"<b>{t('rep.ctx.current')}</b> {_d(cur[0])} – {_d(cur[1])}")
     if ref:
-        ctx.append(f"<b>Referência:</b> {_d(ref[0])} – {_d(ref[1])}")
+        ctx.append(f"<b>{t('rep.ctx.reference')}</b> {_d(ref[0])} – {_d(ref[1])}")
     if a.baseline:
-        ctx.append(
-            f"<b>Baseline:</b> {a.baseline.period_count} períodos até {_d(a.baseline.end_date)} "
-            f"· {a.new_period_count} novo(s)"
+        baseline_txt = t(
+            "rep.ctx.baseline",
+            count=a.baseline.period_count,
+            end=_d(a.baseline.end_date),
+            n=a.new_period_count,
         )
-    cwv = {True: ("good", "Aprovado"), False: ("poor", "Reprovado"), None: ("none", "Sem dados")}[
-        a.cwv_pass_current
-    ]
+        ctx.append(f"<b>Baseline:</b> {baseline_txt}")
+    cwv = _cwv(a.cwv_pass_current)
     tiles = "".join(_tile(s) for s in a.summaries.values())
     charts = "".join(
         f'<figure class="card"><figcaption><strong>{s.metric.label}</strong> '
-        f"<span>p75 por período de 28 dias</span></figcaption>"
+        f"<span>{t('rep.chart.caption')}</span></figcaption>"
         f"{_chart(s, end, f'{panel_id}-{s.metric.key}', a.events)}</figure>"
         for s in a.summaries.values()
     )
     return (
         f'<div class="panel" id="{panel_id}" role="tabpanel" {"hidden" if hidden else ""}>'
-        f'<h3 class="print-only">{FORM_FACTOR_LABELS.get(a.form_factor, a.form_factor)}</h3>'
+        f'<h3 class="print-only">{ff_label(a.form_factor)}</h3>'
         f'<p class="context">{" · ".join(ctx)}</p>'
         f'<div class="cwv"><span class="chip big"><i class="dot-{cwv[0]}"></i>'
         f"Core Web Vitals: {cwv[1]}</span></div>"
-        f"<h3>Insights</h3>{_insights([*a.insights, *extra])}"
-        f'<h3>Período atual</h3><div class="tiles">{tiles}</div>'
-        '<div class="legend"><span><i class="seg-good"></i>Bom</span>'
-        '<span><i class="seg-ni"></i>Precisa melhorar</span><span><i class="seg-poor"></i>Ruim</span></div>'
-        f'<h3>Histórico</h3><div class="charts">{charts}</div>{_events(a)}{_table(a)}</div>'
+        f"<h3>{t('rep.insights')}</h3>{_insights([*a.insights, *extra])}"
+        f'<h3>{t("rep.current")}</h3><div class="tiles">{tiles}</div>'
+        f'<div class="legend"><span><i class="seg-good"></i>{status_label("good")}</span>'
+        f'<span><i class="seg-ni"></i>{status_label("ni")}</span>'
+        f'<span><i class="seg-poor"></i>{status_label("poor")}</span></div>'
+        f'<h3>{t("rep.history")}</h3><div class="charts">{charts}</div>{_events(a)}{_table(a)}</div>'
     )
+
+
+def _cwv(passed: bool | None) -> tuple[str, str]:
+    """(CSS class, text) for the Core Web Vitals assessment."""
+    if passed is None:
+        return "none", t("status.none")
+    return ("good", t("cwv.pass")) if passed else ("poor", t("cwv.fail"))
 
 
 def render_report(
@@ -324,13 +350,13 @@ def render_report(
     generated_at: datetime | None = None,
     title: str = "CrUX Analytics",
 ) -> str:
-    """Monta o HTML completo do relatório.
+    """Build the full report HTML.
 
     Args:
-        analyses: Resultado de :func:`analyze_series` para cada origin × form factor.
-        extra_insights: Insights por origin que cruzam form factors.
-        generated_at: Momento da geração (padrão: agora).
-        title: Título da página.
+        analyses: Result of :func:`analyze_series` for each origin × form factor.
+        extra_insights: Per-origin insights that span form factors.
+        generated_at: Generation time (default: now).
+        title: Page title.
     """
     extra_insights = extra_insights or {}
     generated_at = generated_at or datetime.now()
@@ -346,26 +372,25 @@ def render_report(
         tabs, panels = [], []
         for fi, a in enumerate(items):
             pid = f"o{oi}-{a.form_factor.lower()}"
-            ff = FORM_FACTOR_LABELS.get(a.form_factor, a.form_factor)
+            ff = ff_label(a.form_factor)
             tabs.append(
                 f'<button role="tab" data-panel="{pid}" aria-selected="{str(fi == 0).lower()}">'
                 f"{ff}</button>"
             )
             extra = extra_insights.get(origin, []) if a.form_factor == "PHONE" else []
             panels.append(_panel(a, extra, pid, hidden=fi != 0))
-            counts = {k: sum(1 for i in a.insights if i.severity == k) for k in SEVERITY_LABELS}
+            counts = {k: sum(1 for i in a.insights if i.severity == k) for k in SEVERITIES}
             alerts = " ".join(
                 f'<span class="sev"><i class="sev-{k}"></i>{counts[k]} '
-                f"{SEVERITY_LABELS[k].lower()}</span>"
+                f"{severity_label(k).lower()}</span>"
                 for k in ("critical", "serious", "warning", "good")
                 if counts[k]
             )
-            cwv = {True: "good", False: "poor", None: "none"}[a.cwv_pass_current]
-            cwv_txt = {True: "Aprovado", False: "Reprovado", None: "Sem dados"}[a.cwv_pass_current]
+            cwv, cwv_txt = _cwv(a.cwv_pass_current)
             overview_rows.append(
                 f'<tr><td><a href="#o{oi}">{escape(origin)}</a></td><td>{ff}</td>'
                 f'<td><span class="chip"><i class="dot-{cwv}"></i>{cwv_txt}</span></td>'
-                f"<td>{alerts or '—'}</td><td>{MODE_LABELS[a.mode]}</td></tr>"
+                f"<td>{alerts or '—'}</td><td>{mode_label(a.mode)}</td></tr>"
             )
         sections.append(
             f'<section class="origin" id="o{oi}"><h2>{escape(origin)}</h2>'
@@ -373,25 +398,24 @@ def render_report(
         )
 
     return (
-        f"<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">"
+        f"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title>{THEME_HEAD}<style>{CSS}{NAV_CSS}</style></head>"
         f"<body>{render_nav('report')}<main>"
-        f'<header><div class="page-head"><h1>{escape(title)}</h1>{PRINT_BUTTON}</div>'
-        f"<p class=\"muted\">Gerado em "
-        f"{generated_at.strftime('%d/%m/%Y %H:%M')} · Fonte: CrUX History API (janelas móveis "
-        "de 28 dias, atualizadas semanalmente)</p></header>"
-        '<section class="overview"><h2>Visão geral</h2><div class="table-wrap"><table>'
-        "<thead><tr><th>Origin</th><th>Dispositivo</th><th>Core Web Vitals</th><th>Alertas</th>"
-        f"<th>Modo</th></tr></thead><tbody>{''.join(overview_rows)}</tbody></table></div></section>"
-        f"{''.join(sections)}</main><script>{JS}{PRINT_JS}</script></body></html>"
+        f'<header><div class="page-head"><h1>{escape(title)}</h1>{print_button()}</div>'
+        f'<p class="muted">{t("rep.generated", when=fmt_datetime(generated_at))}</p></header>'
+        f'<section class="overview"><h2>{t("rep.overview")}</h2><div class="table-wrap"><table>'
+        f"<thead><tr><th>{t('rep.col.origin')}</th><th>{t('rep.col.device')}</th>"
+        f"<th>Core Web Vitals</th><th>{t('rep.col.alerts')}</th><th>{t('rep.col.mode')}</th>"
+        f"</tr></thead><tbody>{''.join(overview_rows)}</tbody></table></div></section>"
+        f"{''.join(sections)}</main><script>{_js()}{PRINT_JS}</script></body></html>"
     )
 
 
 def insights_payload(
     analyses: list[SeriesAnalysis], extra_insights: dict[str, list[Insight]] | None = None
 ) -> list[dict[str, Any]]:
-    """Resumo em JSON dos insights, para automações (alertas, Slack, etc.)."""
+    """JSON summary of the insights, for automations (alerts, Slack, etc.)."""
     extra_insights = extra_insights or {}
     out = []
     for a in analyses:
@@ -430,9 +454,9 @@ CSS = """
 --grid:#e1e0d9;--axis:#c3c2b7;--border:rgba(11,11,11,.10);--series:#2a78d6;
 --new-wash:rgba(42,120,214,.07);--better:#006300;--worse:#d03b3b;
 --good:#0ca30c;--warning:#fab219;--serious:#ec835a;--critical:#d03b3b;--info:#898781;
-/* Barra de rolagem: magenta forte sobre o azul mais escuro da escala do site (3,3:1). */
+/* Scrollbar: strong magenta on the darkest blue of the site scale (3.3:1). */
 --scroll-thumb:#ff4fa3;--scroll-track:#104281;
-/* Título do menu: o rosa da rolagem; no claro, o mesmo tom mais escuro (4,9:1). */
+/* Menu title: the scrollbar pink; in light mode, a darker shade of it (4.9:1). */
 --nav-title:#d60066}
 html{scrollbar-color:var(--scroll-thumb) var(--scroll-track)}
 ::-webkit-scrollbar{width:12px;height:12px}
@@ -511,7 +535,7 @@ details.data{margin-top:12px}details.data summary{cursor:pointer;color:var(--ink
 .print-only{display:none}
 @media print{
 @page{size:A4;margin:12mm}
-/* Especificidade (0,2,1) vence os blocos do tema escuro: o PDF sai sempre claro. */
+/* Specificity (0,2,1) beats the dark theme blocks: the PDF is always light. */
 html:root:not([data-print]){color-scheme:light;--page:#fff;--surface:#fff;--ink:#0b0b0b;--ink-2:#52514e;--muted:#6b6964;--link:#1f63b8;
 --grid:#e1e0d9;--axis:#c3c2b7;--border:rgba(11,11,11,.18);--series:#2a78d6;--new-wash:rgba(42,120,214,.07);--better:#006300;--worse:#d03b3b}
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -530,7 +554,14 @@ a{color:var(--ink);text-decoration:none}
 .chart text{font-size:17px}}
 """
 
+def _js() -> str:
+    """Script for the tabs and the tooltip, with its labels."""
+    labels = {k: t(f"rep.tip.{k}") for k in ("new", "good", "ni", "poor")}
+    return JS.replace("__LABELS__", json.dumps(labels, ensure_ascii=False))
+
+
 JS = """
+var L=__LABELS__;
 document.querySelectorAll('.tabs').forEach(function(bar){
   bar.addEventListener('click',function(e){
     var btn=e.target.closest('button');if(!btn)return;
@@ -551,8 +582,8 @@ document.querySelectorAll('.chart').forEach(function(chart){
     cross.setAttribute('x1',best.x);cross.setAttribute('x2',best.x);cross.setAttribute('visibility','visible');
     if(best.y===null){dot.setAttribute('visibility','hidden');}
     else{dot.setAttribute('cx',best.x);dot.setAttribute('cy',best.y);dot.setAttribute('visibility','visible');}
-    tip.innerHTML='<div class="muted">'+best.period+(best.new?' · novo':'')+'</div><b>'+best.value+
-      '</b> p75<div class="muted">Bom '+best.good+' · Médio '+best.ni+' · Ruim '+best.poor+'</div>';
+    tip.innerHTML='<div class="muted">'+best.period+(best.new?' · '+L.new:'')+'</div><b>'+best.value+
+      '</b> p75<div class="muted">'+L.good+' '+best.good+' · '+L.ni+' '+best.ni+' · '+L.poor+' '+best.poor+'</div>';
     tip.hidden=false;
     var px=best.x/vb.width*r.width,w=tip.offsetWidth;
     tip.style.left=Math.max(0,Math.min(r.width-w,px+12>r.width-w?px-w-12:px+12))+'px';

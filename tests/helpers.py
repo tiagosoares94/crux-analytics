@@ -14,7 +14,7 @@ def make_series(
     origin: str = "https://x.test",
     good: float | None = 0.8,
 ) -> list[Period]:
-    """Série semanal terminando em END, um valor por período."""
+    """Weekly series ending at END, one value per period."""
     n = len(values)
     out = []
     for i, v in enumerate(values):

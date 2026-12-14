@@ -53,7 +53,7 @@ def http_error(code: int) -> urllib.error.HTTPError:
 class ParseTest(unittest.TestCase):
     def test_parses_known_metrics_and_handles_missing(self):
         periods = parse_history(PAYLOAD, "https://x.test", "PHONE")
-        self.assertEqual(len(periods), 4)  # navigation_types ignorado
+        self.assertEqual(len(periods), 4)  # navigation_types ignored
         lcp = [p for p in periods if p.metric == "lcp"]
         self.assertEqual(lcp[0].p75, 2100)
         self.assertEqual(lcp[0].good, 0.8)

@@ -1,4 +1,4 @@
-"""Dados sintéticos para demonstrar o relatório sem chave de API."""
+"""Synthetic data to demo the report without an API key."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ _Z75 = NormalDist().inv_cdf(0.75)
 
 
 def _shares(metric: MetricDef, p75: float, sigma: float = 0.6) -> tuple[float, float, float]:
-    """Frações bom/médio/ruim de uma distribuição lognormal com o p75 dado."""
+    """Good/needs-improvement/poor shares of a lognormal distribution with the given p75."""
     mu = math.log(p75) - _Z75 * sigma
     cdf = NormalDist(mu, sigma).cdf
     good = cdf(math.log(metric.good))
@@ -25,7 +25,7 @@ def _shares(metric: MetricDef, p75: float, sigma: float = 0.6) -> tuple[float, f
     return good, 1 - good - poor, poor
 
 
-# p75 base, ruído relativo, mudança nos períodos novos (multiplicador), tendência/semana recente.
+# Base p75, relative noise, shift in the new periods (multiplier), recent trend per week.
 _PROFILES: dict[str, dict[str, tuple[float, float, float, float]]] = {
     "PHONE": {
         "lcp": (2250, 0.03, 1.22, 0),
@@ -45,10 +45,10 @@ _PROFILES: dict[str, dict[str, tuple[float, float, float, float]]] = {
 
 
 def demo_periods(today: date | None = None, seed: int = 7) -> tuple[list[Period], date]:
-    """Gera 40 períodos de baseline + 3 novos para duas séries.
+    """Generate 40 baseline periods + 3 new ones for two series.
 
     Returns:
-        Os períodos e a data final do último período da baseline.
+        The periods and the end date of the last baseline period.
     """
     rng = random.Random(seed)
     today = today or date.today()
@@ -66,7 +66,7 @@ def demo_periods(today: date | None = None, seed: int = 7) -> tuple[list[Period]
                 target = base * (shift if is_new else 1.0)
                 if trend and weeks_from_end < 10:
                     target += trend * (10 - weeks_from_end)
-                # Janelas de 28 dias se sobrepõem: suaviza em direção ao alvo.
+                # 28-day windows overlap: smooth toward the target.
                 level = level + (target - level) * 0.6
                 p75 = level * (1 + rng.gauss(0, noise))
                 if metric.unit == "ms":

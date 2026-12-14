@@ -1,4 +1,4 @@
-"""Persistência em SQLite dos períodos coletados e das baselines."""
+"""SQLite persistence for collected periods and baselines."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS baselines (
 
 
 class Store:
-    """Acesso ao banco SQLite. Use como context manager."""
+    """SQLite database access. Use as a context manager."""
 
     def __init__(self, path: Path | str) -> None:
         if str(path) != ":memory:":
@@ -59,7 +59,7 @@ class Store:
         self._conn.close()
 
     def upsert_periods(self, periods: Iterable[Period]) -> int:
-        """Insere ou atualiza períodos. Retorna quantos eram novos."""
+        """Insert or update periods. Return how many were new."""
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         new = 0
         for p in periods:
@@ -87,7 +87,7 @@ class Store:
         return new
 
     def get_periods(self, origin: str, form_factor: str) -> list[Period]:
-        """Retorna todos os períodos de uma série, ordenados por métrica e data."""
+        """Return all periods of a series, ordered by metric and date."""
         rows = self._conn.execute(
             "SELECT origin, form_factor, metric, first_date, last_date, p75, good, ni, poor "
             "FROM periods WHERE origin=? AND form_factor=? ORDER BY metric, last_date",
@@ -109,7 +109,7 @@ class Store:
         ]
 
     def list_series(self) -> list[tuple[str, str]]:
-        """Lista os pares (origin, form factor) que têm dados."""
+        """List the (origin, form factor) pairs that have data."""
         return [
             (r[0], r[1])
             for r in self._conn.execute(
@@ -118,7 +118,7 @@ class Store:
         ]
 
     def get_baseline(self, origin: str, form_factor: str) -> Baseline | None:
-        """Retorna a baseline congelada da série, se existir."""
+        """Return the series' frozen baseline, if any."""
         row = self._conn.execute(
             "SELECT start_date, end_date, period_count FROM baselines "
             "WHERE origin=? AND form_factor=?",
@@ -131,9 +131,9 @@ class Store:
         )
 
     def freeze_baseline(self, origin: str, form_factor: str) -> Baseline | None:
-        """Congela como baseline todos os períodos já coletados da série.
+        """Freeze all periods collected so far for the series as the baseline.
 
-        Substitui uma baseline anterior. Retorna ``None`` se a série não tiver dados.
+        Replaces any previous baseline. Returns ``None`` if the series has no data.
         """
         row = self._conn.execute(
             "SELECT MIN(last_date), MAX(last_date), COUNT(DISTINCT last_date) FROM periods "

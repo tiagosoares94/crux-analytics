@@ -1,4 +1,4 @@
-"""Interface de linha de comando."""
+"""Command-line interface."""
 
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ from crux_analytics.client import CruxError, CruxNotFoundError, fetch_history
 from crux_analytics.compare import build_scenario
 from crux_analytics.compare_report import compare_payload, render_compare
 from crux_analytics.config import AnalysisConfig, Config, ConfigError, load_config
+from crux_analytics.text import t
 from crux_analytics.index_page import write_index
 from crux_analytics.demo import DEMO_ORIGIN, demo_periods
 from crux_analytics.models import Baseline, Event
-from crux_analytics.report import SEVERITY_LABELS, insights_payload, render_report
+from crux_analytics.report import insights_payload, render_report, severity_label
 from crux_analytics.storage import Store
 
 
@@ -26,7 +27,7 @@ def _log(msg: str) -> None:
 
 
 def cmd_fetch(cfg: Config) -> int:
-    """Baixa o histórico de todas as séries e congela baselines que ainda não existem."""
+    """Downloads history for all series and freezes baselines that do not exist yet."""
     api_key = cfg.api_key()
     failures = 0
     with Store(cfg.database) as store:
@@ -35,21 +36,25 @@ def cmd_fetch(cfg: Config) -> int:
                 try:
                     periods = fetch_history(origin, ff, api_key, cfg.period_count, kind=kind)
                 except CruxNotFoundError as exc:
-                    _log(f"  aviso: {exc}")
+                    _log(t("cli.warning", msg=exc))
                     continue
                 except CruxError as exc:
-                    _log(f"  erro: {exc}")
+                    _log(t("cli.error", msg=exc))
                     failures += 1
                     continue
                 new = store.upsert_periods(periods)
                 dates = {p.last_date for p in periods}
-                _log(f"{origin} [{ff}]: {len(dates)} períodos recebidos, {new} registro(s) novo(s)")
+                _log(t("cli.fetched", target=origin, ff=ff, periods=len(dates), n=new))
                 if store.get_baseline(origin, ff) is None:
                     b = store.freeze_baseline(origin, ff)
                     if b:
                         _log(
-                            f"  baseline congelada: {b.period_count} períodos "
-                            f"({b.start_date} → {b.end_date})"
+                            t(
+                                "cli.frozen",
+                                count=b.period_count,
+                                start=b.start_date,
+                                end=b.end_date,
+                            )
                         )
     return 1 if failures else 0
 
@@ -88,30 +93,31 @@ def _write_report(analyses: list[SeriesAnalysis], extra: dict, out_dir: Path, na
 
 def _print_summary(analyses: list[SeriesAnalysis], extra: dict) -> None:
     for a in analyses:
-        cwv = {True: "aprovado", False: "reprovado", None: "sem dados"}[a.cwv_pass_current]
-        print(f"\n{a.origin} [{a.form_factor}] — Core Web Vitals {cwv}")
+        key = {True: "pass", False: "fail", None: "none"}[a.cwv_pass_current]
+        cwv = t(f"cli.cwv.{key}")
+        print(f"\n{a.origin} [{a.form_factor}] — {t('cli.summary', status=cwv)}")
         items = a.insights + (extra.get(a.origin, []) if a.form_factor == "PHONE" else [])
         for i in items:
-            print(f"  [{SEVERITY_LABELS[i.severity]:>8}] {i.title}")
+            print(f"  [{severity_label(i.severity):>8}] {i.title}")
 
 
 def cmd_report(cfg: Config, out: Path | None) -> int:
-    """Gera o relatório HTML e o JSON de insights a partir do banco local."""
+    """Generates the HTML report and the insights JSON from the local database."""
     with Store(cfg.database) as store:
         available = set(store.list_series())
         series = [
             (o, ff) for o, _ in cfg.targets() for ff in cfg.form_factors if (o, ff) in available
         ]
         if not series:
-            _log("Nenhum dado no banco. Rode `crux-analytics fetch` primeiro.")
+            _log(t("cli.no_data"))
             return 1
         analyses, extra = _analyze_all(store, series, cfg.analysis, cfg.events)
     name = f"crux-{datetime.now():%Y-%m-%d}"
     path = _write_report(analyses, extra, out or cfg.output_dir, name)
     (path.parent / "latest.html").write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     _print_summary(analyses, extra)
-    print(f"\nRelatório: {path}")
-    print(f"Início:    {path.parent / 'index.html'}")
+    print("\n" + t("cli.report", path=path))
+    print(t("cli.home", path=path.parent / "index.html"))
     return 0
 
 
@@ -122,14 +128,14 @@ def cmd_compare(
     after: date | None,
     out: Path | None,
 ) -> int:
-    """Gera a página "Antes × Depois" (reports/antes-depois.html)."""
+    """Generates the Before × After page (reports/before-after.html)."""
     event: Event | None = None
     span = None
     title = None
     if event_label:
         event = next((e for e in cfg.events if e.label == event_label), None)
         if event is None:
-            _log(f"Evento não encontrado no config: {event_label!r}")
+            _log(t("cli.event_missing", label=event_label))
             return 1
     elif before is None and cfg.compare is not None:
         span = (cfg.compare.start, cfg.compare.end)
@@ -137,7 +143,7 @@ def cmd_compare(
     elif before is None and cfg.events:
         event = cfg.events[-1]
     if event is None and span is None and before is None:
-        _log("Cadastre um [[events]] no config.toml ou informe --before (e opcionalmente --after).")
+        _log(t("cli.need_event"))
         return 1
 
     with Store(cfg.database) as store:
@@ -155,30 +161,30 @@ def cmd_compare(
             series, event=event, before=before, after=after, span=span, label=title
         )
     except ValueError as exc:
-        _log(f"Não foi possível montar a comparação: {exc}")
+        _log(t("cli.compare_failed", msg=exc))
         return 1
 
     out_dir = out or cfg.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / "antes-depois.html"
+    path = out_dir / "before-after.html"
     path.write_text(render_compare(scenario), encoding="utf-8")
-    (out_dir / "antes-depois.json").write_text(
+    (out_dir / "before-after.json").write_text(
         json.dumps(compare_payload(scenario), ensure_ascii=False, indent=2), encoding="utf-8"
     )
     write_index(out_dir)
     bw, aw = scenario.before_window, scenario.after_window
-    print(f"\nAntes × Depois — {scenario.label}")
-    print(f"  antes:  {bw[0]} → {bw[1]}" if bw else "  antes:  —")
+    print(f"\n{t('cmp.title')} — {scenario.label}")
+    print(t("cli.cmp.before", start=bw[0], end=bw[1]) if bw else t("cli.cmp.before_none"))
     if aw:
-        print(f"  depois: {aw[0]} → {aw[1]}")
+        print(t("cli.cmp.after", start=aw[0], end=aw[1]))
     else:
-        print(f"  depois: aguardando (1º período inteiro termina em {scenario.expected_after_end})")
-    print(f"Página: {path}")
+        print(t("cli.cmp.after_waiting", end=scenario.expected_after_end))
+    print(t("cli.page", path=path))
     return 0
 
 
 def cmd_baseline(cfg: Config, action: str, origin: str | None, ff: str | None) -> int:
-    """Mostra ou recongela baselines."""
+    """Shows or re-freezes baselines."""
     with Store(cfg.database) as store:
         targets = [
             (o, f)
@@ -186,24 +192,31 @@ def cmd_baseline(cfg: Config, action: str, origin: str | None, ff: str | None) -
             if (origin is None or o == origin.rstrip("/")) and (ff is None or f == ff.upper())
         ]
         if not targets:
-            _log("Nenhuma série encontrada.")
+            _log(t("cli.no_series"))
             return 1
         for o, f in targets:
             b: Baseline | None
             b = store.freeze_baseline(o, f) if action == "freeze" else store.get_baseline(o, f)
-            label = "congelada" if action == "freeze" else "atual"
+            state = t("cli.baseline.frozen" if action == "freeze" else "cli.baseline.current")
             if b:
                 print(
-                    f"{o} [{f}] baseline {label}: {b.period_count} períodos, "
-                    f"{b.start_date} → {b.end_date}"
+                    t(
+                        "cli.baseline.line",
+                        target=o,
+                        ff=f,
+                        state=state,
+                        count=b.period_count,
+                        start=b.start_date,
+                        end=b.end_date,
+                    )
                 )
             else:
-                print(f"{o} [{f}]: sem baseline")
+                print(t("cli.baseline.none", target=o, ff=f))
     return 0
 
 
 def cmd_demo(out_dir: Path) -> int:
-    """Gera um relatório de exemplo com dados sintéticos."""
+    """Generates a sample report with synthetic data."""
     periods, baseline_end = demo_periods()
     with Store(":memory:") as store:
         store.upsert_periods(p for p in periods if p.last_date <= baseline_end)
@@ -215,42 +228,41 @@ def cmd_demo(out_dir: Path) -> int:
         )
     path = _write_report(analyses, extra, out_dir, "demo")
     _print_summary(analyses, extra)
-    print(f"\nRelatório de demonstração (dados sintéticos): {path}")
+    print("\n" + t("cli.demo", path=path))
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Monta o parser de argumentos."""
-    parser = argparse.ArgumentParser(
-        prog="crux-analytics", description="Análise de Core Web Vitals via CrUX History API."
-    )
+    """Builds the argument parser."""
+    parser = argparse.ArgumentParser(prog="crux-analytics", description=t("cli.description"))
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument(
-        "-c", "--config", type=Path, default=Path("config.toml"), help="arquivo de configuração"
+        "-c", "--config", type=Path, default=Path("config.toml"), help=t("cli.help.config")
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("fetch", help="baixa o histórico e congela a baseline na primeira execução")
-    rep = sub.add_parser("report", help="gera o relatório HTML + JSON de insights")
-    rep.add_argument("-o", "--out", type=Path, help="pasta de saída")
-    run = sub.add_parser("run", help="fetch + report + compare (uso em cron)")
-    run.add_argument("-o", "--out", type=Path, help="pasta de saída")
+    sub.add_parser("fetch", help=t("cli.help.fetch"))
+    rep = sub.add_parser("report", help=t("cli.help.report"))
+    rep.add_argument("-o", "--out", type=Path, help=t("cli.help.out"))
+    run = sub.add_parser("run", help=t("cli.help.run"))
+    run.add_argument("-o", "--out", type=Path, help=t("cli.help.out"))
 
-    base = sub.add_parser("baseline", help="mostra ou recongela a baseline")
+    base = sub.add_parser("baseline", help=t("cli.help.baseline"))
     base.add_argument("action", choices=["show", "freeze"])
     base.add_argument("--origin")
     base.add_argument("--form-factor")
-    cmp_ = sub.add_parser("compare", help="página Antes × Depois de uma mudança")
-    cmp_.add_argument("--event", help="label do evento (padrão: o mais recente do config)")
-    cmp_.add_argument("--before", type=date.fromisoformat, help="fim da janela antes (AAAA-MM-DD)")
-    cmp_.add_argument("--after", type=date.fromisoformat, help="fim da janela depois (AAAA-MM-DD)")
-    cmp_.add_argument("-o", "--out", type=Path, help="pasta de saída")
-    demo = sub.add_parser("demo", help="relatório de exemplo com dados sintéticos")
+    cmp_ = sub.add_parser("compare", help=t("cli.help.compare"))
+    cmp_.add_argument("--event", help=t("cli.help.event"))
+    cmp_.add_argument("--before", type=date.fromisoformat, help=t("cli.help.before"))
+    cmp_.add_argument("--after", type=date.fromisoformat, help=t("cli.help.after"))
+    cmp_.add_argument("-o", "--out", type=Path, help=t("cli.help.out"))
+    demo = sub.add_parser("demo", help=t("cli.help.demo"))
     demo.add_argument("-o", "--out", type=Path, default=Path("reports"))
     return parser
 
 
+
 def main(argv: list[str] | None = None) -> int:
-    """Ponto de entrada da CLI."""
+    """CLI entry point."""
     args = build_parser().parse_args(argv)
     if args.command == "demo":
         return cmd_demo(args.out)
@@ -270,5 +282,5 @@ def main(argv: list[str] | None = None) -> int:
             return code
         return cmd_baseline(cfg, args.action, args.origin, args.form_factor)
     except ConfigError as exc:
-        _log(f"Erro de configuração: {exc}")
+        _log(t("cli.config_error", msg=exc))
         return 2

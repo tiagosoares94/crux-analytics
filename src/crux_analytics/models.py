@@ -1,4 +1,4 @@
-"""Estruturas de dados compartilhadas."""
+"""Shared data structures."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from datetime import date
 
 @dataclass(frozen=True)
 class Period:
-    """Um período de coleta (janela móvel de 28 dias) de uma métrica.
+    """One collection period (rolling 28-day window) of a metric.
 
     Attributes:
-        origin: Origin consultada (ex.: ``https://www.example.com``).
-        form_factor: ``PHONE``, ``DESKTOP``, ``TABLET`` ou ``ALL``.
-        metric: Chave curta da métrica (ver :mod:`crux_analytics.metrics`).
-        first_date: Primeiro dia da janela.
-        last_date: Último dia da janela; identifica o período.
-        p75: Percentil 75, ou ``None`` quando o CrUX não tem dados suficientes.
-        good: Fração de experiências boas (0–1).
-        ni: Fração de experiências que precisam melhorar (0–1).
-        poor: Fração de experiências ruins (0–1).
+        origin: Queried origin (e.g. ``https://www.example.com``).
+        form_factor: ``PHONE``, ``DESKTOP``, ``TABLET`` or ``ALL``.
+        metric: Short metric key (see :mod:`crux_analytics.metrics`).
+        first_date: First day of the window.
+        last_date: Last day of the window; identifies the period.
+        p75: 75th percentile, or ``None`` when CrUX lacks sufficient data.
+        good: Share of good experiences (0–1).
+        ni: Share of experiences that need improvement (0–1).
+        poor: Share of poor experiences (0–1).
     """
 
     origin: str
@@ -35,12 +35,12 @@ class Period:
 
 @dataclass(frozen=True)
 class Event:
-    """Mudança conhecida no site (deploy, regra de cache etc.) para anotar e medir.
+    """Known site change (deploy, cache rule, etc.) to annotate and measure.
 
     Attributes:
-        date: Dia em que a mudança entrou em vigor.
-        label: Descrição curta.
-        targets: Origins/URLs afetadas; vazio significa todas.
+        date: Day the change took effect.
+        label: Short description.
+        targets: Affected origins/URLs; empty means all.
     """
 
     date: date
@@ -48,13 +48,13 @@ class Event:
     targets: tuple[str, ...] = ()
 
     def applies_to(self, target: str) -> bool:
-        """Indica se o evento vale para a origin/URL informada."""
+        """Whether the event applies to the given origin/URL."""
         return not self.targets or target in self.targets
 
 
 @dataclass(frozen=True)
 class Baseline:
-    """Janela congelada usada como referência para os períodos seguintes."""
+    """Frozen window used as the reference for subsequent periods."""
 
     origin: str
     form_factor: str

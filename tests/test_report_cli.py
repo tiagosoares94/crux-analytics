@@ -31,7 +31,7 @@ class CliTest(unittest.TestCase):
     def test_config_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.toml"
-            cfg.write_text('[crux]\norigins = ["www.sem-esquema.com"]\n')
+            cfg.write_text('[crux]\norigins = ["www.no-scheme.com"]\n')
             with self.assertRaises(ConfigError):
                 load_config(cfg)
             cfg.write_text('[crux]\norigins = ["https://a.test/"]\nform_factors = ["phone"]\n')
@@ -74,7 +74,7 @@ class EventConfigTest(unittest.TestCase):
             )
             events = load_config(cfg).events
             self.assertEqual([e.label for e in events], ["Deploy", "Cache"])
-            cfg.write_text('[crux]\norigins = ["https://a.test"]\n[[events]]\ndate = "ontem"\nlabel = "x"\n')
+            cfg.write_text('[crux]\norigins = ["https://a.test"]\n[[events]]\ndate = "yesterday"\nlabel = "x"\n')
             with self.assertRaises(ConfigError):
                 load_config(cfg)
 
@@ -93,8 +93,8 @@ class IndexTest(unittest.TestCase):
             (out / "crux-2026-10-06.html").write_text("x")
             html = write_index(out).read_text()
             self.assertIn('href="crux-2026-09-29.html"', html)
-            table = html[html.index("Histórico de relatórios"):]
-            self.assertLess(table.index("06/10/2026"), table.index("29/09/2026"))
-            self.assertIn("1 de 2", html)
-            self.assertIn("1 crítico(s)", html)
-        self.assertIn('href="antes-depois.html" aria-current="page"', render_nav("compare"))
+            table = html[html.index("Report history"):]
+            self.assertLess(table.index("10/06/2026"), table.index("09/29/2026"))
+            self.assertIn("1 of 2", html)
+            self.assertIn("1 critical", html)
+        self.assertIn('href="before-after.html" aria-current="page"', render_nav("compare"))

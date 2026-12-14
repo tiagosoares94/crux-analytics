@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "crux-analytics"
 version = "0.1.0"
-description = "Coleta o histórico do Chrome UX Report (CrUX), congela uma baseline e gera insights sobre os períodos seguintes."
+description = "Collects Chrome UX Report (CrUX) history, freezes a baseline and generates insights on subsequent periods."
 requires-python = ">=3.11"
 dependencies = []
 

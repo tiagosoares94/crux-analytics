@@ -1,4 +1,4 @@
-"""Carregamento de configuração (config.toml + variáveis de ambiente)."""
+"""Configuration loading (config.toml + environment variables)."""
 
 from __future__ import annotations
 
@@ -7,20 +7,22 @@ import tomllib
 from datetime import date
 from urllib.parse import urlsplit
 
-from crux_analytics.models import Event
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from crux_analytics.text import t
+from crux_analytics.models import Event
 
 VALID_FORM_FACTORS = ("PHONE", "DESKTOP", "TABLET", "ALL")
 
 
 class ConfigError(Exception):
-    """Configuração inválida ou ausente."""
+    """Invalid or missing configuration."""
 
 
 @dataclass(frozen=True)
 class AnalysisConfig:
-    """Parâmetros dos detectores de insights."""
+    """Insight detector parameters."""
 
     regression_pct: float = 10.0
     z_threshold: float = 2.0
@@ -31,7 +33,7 @@ class AnalysisConfig:
 
 @dataclass(frozen=True)
 class CompareConfig:
-    """Período de mudanças medido em conjunto pela página Antes × Depois."""
+    """Period of changes measured together by the Before × After page."""
 
     label: str
     start: date
@@ -40,7 +42,7 @@ class CompareConfig:
 
 @dataclass(frozen=True)
 class Config:
-    """Configuração completa do projeto."""
+    """Full project configuration."""
 
     origins: tuple[str, ...]
     urls: tuple[str, ...] = ()
@@ -54,27 +56,23 @@ class Config:
     compare: CompareConfig | None = None
 
     def targets(self) -> list[tuple[str, str]]:
-        """Pares (alvo, tipo) a consultar, com tipo ``origin`` ou ``url``."""
+        """(target, kind) pairs to query, where kind is ``origin`` or ``url``."""
         return [(o, "origin") for o in self.origins] + [(u, "url") for u in self.urls]
 
     def api_key(self) -> str:
-        """Lê a chave da API do ambiente.
+        """Reads the API key from the environment.
 
         Raises:
-            ConfigError: Se a variável não estiver definida.
+            ConfigError: If the variable is not set.
         """
         key = os.environ.get(self.api_key_env, "").strip()
         if not key:
-            raise ConfigError(
-                f"Defina a variável de ambiente {self.api_key_env} com sua chave da CrUX API, "
-                f"ou crie um arquivo .env ao lado do config.toml com a linha "
-                f"{self.api_key_env}=sua-chave"
-            )
+            raise ConfigError(t("cfg.no_key", name=self.api_key_env))
         return key
 
 
 def load_dotenv(path: Path) -> None:
-    """Carrega pares ``CHAVE=valor`` de um arquivo .env sem sobrescrever o ambiente."""
+    """Loads ``KEY=value`` pairs from a .env file without overwriting the environment."""
     if not path.is_file():
         return
     for raw in path.read_text(encoding="utf-8").splitlines():
@@ -82,21 +80,21 @@ def load_dotenv(path: Path) -> None:
         if not line or line.startswith("#"):
             continue
         if "=" not in line:
-            raise ConfigError(f"Linha inválida em {path}: use o formato NOME=valor.")
+            raise ConfigError(t("cfg.dotenv", path=path))
         name, value = line.split("=", 1)
         os.environ.setdefault(name.strip(), value.strip().strip("'\""))
 
 
 def load_config(path: Path) -> Config:
-    """Lê e valida o arquivo de configuração.
+    """Reads and validates the configuration file.
 
-    Caminhos relativos são resolvidos a partir da pasta do arquivo.
+    Relative paths are resolved from the file's directory.
 
     Raises:
-        ConfigError: Se o arquivo não existir ou tiver valores inválidos.
+        ConfigError: If the file does not exist or has invalid values.
     """
     if not path.is_file():
-        raise ConfigError(f"Arquivo de configuração não encontrado: {path}")
+        raise ConfigError(t("cfg.missing", path=path))
     with path.open("rb") as fh:
         raw = tomllib.load(fh)
 
@@ -106,25 +104,22 @@ def load_config(path: Path) -> Config:
     origins = tuple(o.rstrip("/") for o in crux.get("origins", []))
     urls = tuple(crux.get("urls", []))
     if not origins and not urls:
-        raise ConfigError("Informe ao menos uma origin em [crux].origins ou uma URL em [crux].urls.")
+        raise ConfigError(t("cfg.no_targets"))
     for target in (*origins, *urls):
         if not target.startswith(("http://", "https://")):
-            raise ConfigError(f"Endereço inválido (precisa de http:// ou https://): {target}")
+            raise ConfigError(t("cfg.bad_target", target=target))
     for origin in origins:
         if urlsplit(origin).path not in ("", "/"):
-            raise ConfigError(
-                f"Origin não pode ter caminho: {origin}. "
-                "Para monitorar uma página específica, coloque-a em [crux].urls."
-            )
+            raise ConfigError(t("cfg.origin_path", origin=origin))
 
     form_factors = tuple(ff.upper() for ff in crux.get("form_factors", ["PHONE", "DESKTOP"]))
     invalid = [ff for ff in form_factors if ff not in VALID_FORM_FACTORS]
     if invalid:
-        raise ConfigError(f"form_factors inválidos: {invalid}. Use {VALID_FORM_FACTORS}.")
+        raise ConfigError(t("cfg.form_factors", invalid=invalid, valid=VALID_FORM_FACTORS))
 
     period_count = int(crux.get("period_count", 40))
     if not 1 <= period_count <= 40:
-        raise ConfigError("period_count precisa estar entre 1 e 40.")
+        raise ConfigError(t("cfg.period_count"))
 
     analysis_raw = raw.get("analysis", {})
     analysis = AnalysisConfig(
@@ -137,10 +132,10 @@ def load_config(path: Path) -> Config:
         try:
             when = when if isinstance(when, date) else date.fromisoformat(str(when))
         except ValueError as exc:
-            raise ConfigError(f"Data inválida em [[events]]: {when!r} (use AAAA-MM-DD).") from exc
+            raise ConfigError(t("cfg.event_date", value=when)) from exc
         label = str(raw_event.get("label", "")).strip()
         if not label:
-            raise ConfigError(f"Evento de {when} sem label.")
+            raise ConfigError(t("cfg.event_label", date=when))
         events.append(Event(when, label, tuple(raw_event.get("targets", []))))
     events.sort(key=lambda e: e.date)
 
@@ -153,10 +148,11 @@ def load_config(path: Path) -> Config:
                 for v in (c.get("start"), c.get("end"))
             )
         except (TypeError, ValueError) as exc:
-            raise ConfigError("[compare] precisa de start e end no formato AAAA-MM-DD.") from exc
+            raise ConfigError(t("cfg.compare_dates")) from exc
         if end < start:
-            raise ConfigError("[compare] end precisa ser igual ou posterior a start.")
-        compare = CompareConfig(str(c.get("label", "Mudanças no site")).strip(), start, end)
+            raise ConfigError(t("cfg.compare_order"))
+        label = str(c.get("label", t("cmp.label.span_default"))).strip()
+        compare = CompareConfig(label, start, end)
 
     return Config(
         compare=compare,

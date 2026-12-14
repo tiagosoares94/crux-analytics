@@ -1,4 +1,4 @@
-"""Página HTML "Antes × Depois" (para apresentar resultados)."""
+"""Before × After HTML page (for presenting results)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ from datetime import date, datetime
 from html import escape
 from typing import Any
 
-from crux_analytics.compare import MetricChange, Scenario, TargetComparison
+from crux_analytics.compare import STABLE_CLS, MetricChange, Scenario, TargetComparison
 from crux_analytics.index_page import NAV_CSS, THEME_HEAD, render_nav
-from crux_analytics.metrics import METRICS, STATUS_LABELS
-from crux_analytics.report import CSS, FORM_FACTOR_LABELS, PRINT_BUTTON, PRINT_JS, _d, _pct
+from crux_analytics.text import fmt_datetime, num
+from crux_analytics.text import t as tr
+from crux_analytics.metrics import METRICS, status_label
+from crux_analytics.report import CSS, PRINT_JS, _cwv, _d, _pct, ff_label, print_button
 
 ARROWS = {"better": "▼", "worse": "▲", "stable": "≈"}
-DIRECTION_LABELS = {"better": "melhorou", "worse": "piorou", "stable": "estável"}
 FF_ORDER = {"PHONE": 0, "DESKTOP": 1, "TABLET": 2, "ALL": 3}
 
 
@@ -23,11 +24,15 @@ def _value(c: MetricChange, side: str, expected_end: date | None) -> str:
     status = c.status_before if side == "before" else c.status_after
     note = ""
     if expected_end and p.last_date != expected_end:
-        note = f'<sup title="Janela até {_d(p.last_date)} (sem dados na janela principal)">*</sup>'
-    good = f'<span class="good-share">{_pct(p.good)} boas</span>' if p.good is not None else ""
+        note = f'<sup title="{tr("cmp.fallback", end=_d(p.last_date))}">*</sup>'
+    good = (
+        f'<span class="good-share">{tr("cmp.good_share", value=_pct(p.good))}</span>'
+        if p.good is not None
+        else ""
+    )
     return (
         f'<td class="val"><span class="num">{c.metric.format(p.p75)}{note}</span>'
-        f'<span class="chip"><i class="dot-{status}"></i>{STATUS_LABELS[status]}</span>'
+        f'<span class="chip"><i class="dot-{status}"></i>{status_label(status)}</span>'
         f"{good}</td>"
     )
 
@@ -42,24 +47,25 @@ def _delta(c: MetricChange) -> str:
         amount = c.metric.format_delta(c.delta or 0)
     return (
         f'<td class="delta {direction}"><b>{ARROWS[direction]} {amount}</b>'
-        f"<span>{DIRECTION_LABELS[direction]}</span></td>"
+        f"<span>{tr('cmp.dir.' + direction)}</span></td>"
     )
 
 
 def _cwv_cell(value: bool | None) -> str:
-    cls, text = {True: ("good", "Aprovado"), False: ("poor", "Reprovado"), None: ("none", "—")}[
-        value
-    ]
+    cls, text = _cwv(value) if value is not None else ("none", "—")
     return f'<td class="val"><span class="chip"><i class="dot-{cls}"></i>{text}</span></td>'
 
 
 def _target_section(target: str, items: list[TargetComparison], s: Scenario) -> str:
     items = sorted(items, key=lambda t: FF_ORDER.get(t.form_factor, 9))
     head = "".join(
-        f'<th colspan="3" class="group">{FORM_FACTOR_LABELS.get(t.form_factor, t.form_factor)}</th>'
+        f'<th colspan="3" class="group">{ff_label(t.form_factor)}</th>'
         for t in items
     )
-    sub = "<th>Antes</th><th>Depois</th><th>Variação</th>" * len(items)
+    sub = (
+        f"<th>{tr('cmp.before')}</th><th>{tr('cmp.after')}</th><th>{tr('cmp.change')}</th>"
+        * len(items)
+    )
     cwv_row = "".join(
         f"{_cwv_cell(t.cwv('before'))}{_cwv_cell(t.cwv('after'))}"
         f'<td class="delta {_cwv_dir(t)}">{_cwv_text(t)}</td>'
@@ -80,7 +86,7 @@ def _target_section(target: str, items: list[TargetComparison], s: Scenario) -> 
         rows.append(f'<tr><th scope="row">{metric.label}{tag}</th>{"".join(cells)}</tr>')
     return (
         f"<section><h2>{escape(target)}</h2><div class=\"table-wrap\"><table class=\"cmp\">"
-        f"<thead><tr><th rowspan=\"2\">Métrica (p75)</th>{head}</tr><tr>{sub}</tr></thead>"
+        f"<thead><tr><th rowspan=\"2\">{tr('cmp.metric')}</th>{head}</tr><tr>{sub}</tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table></div></section>"
     )
 
@@ -97,8 +103,10 @@ def _cwv_text(t: TargetComparison) -> str:
     if a is None or b is None:
         return "—"
     if a == b:
-        return "<b>≈</b><span>sem mudança</span>"
-    return "<b>▼</b><span>passou a aprovar</span>" if a else "<b>▲</b><span>deixou de aprovar</span>"
+        return f"<b>≈</b><span>{tr('cmp.cwv.same')}</span>"
+    if a:
+        return f"<b>▼</b><span>{tr('cmp.cwv.gained')}</span>"
+    return f"<b>▲</b><span>{tr('cmp.cwv.lost')}</span>"
 
 
 def _summary(s: Scenario) -> str:
@@ -118,7 +126,7 @@ def _summary(s: Scenario) -> str:
     def where(c: MetricChange) -> str:
         t = owner[id(c)]
         path = t.target.split("://", 1)[-1].split("/", 1)[-1]
-        return f"/{path}" + f" · {FORM_FACTOR_LABELS.get(t.form_factor, t.form_factor).lower()}"
+        return f"/{path} · {ff_label(t.form_factor).lower()}"
 
     best = "".join(
         f"<li><b>{c.metric.label} {c.pct:+.0f}%</b>".replace("-", "−")
@@ -127,65 +135,59 @@ def _summary(s: Scenario) -> str:
         for c in ranked[:5]
     )
     tiles = (
-        f'<div class="tile"><div class="tile-label">Core Web Vitals aprovados</div>'
-        f'<div class="tile-value">{cwv_b} → {cwv_a}<small> de {total}</small></div>'
-        f'<div class="sub">páginas × dispositivos</div></div>'
-        f'<div class="tile"><div class="tile-label">LCP, INP e CLS que melhoraram</div>'
-        f'<div class="tile-value">{better}<small> de {len(core)}</small></div>'
-        f'<div class="sub">{worse} piorou(aram) · {len(core) - better - worse} estável(is)</div></div>'
+        f'<div class="tile"><div class="tile-label">{tr("cmp.tile.cwv")}</div>'
+        f'<div class="tile-value">{cwv_b} → {cwv_a}<small> {tr("cmp.tile.of", total=total)}'
+        f'</small></div><div class="sub">{tr("cmp.tile.targets")}</div></div>'
+        f'<div class="tile"><div class="tile-label">{tr("cmp.tile.core")}</div>'
+        f'<div class="tile-value">{better}<small> {tr("cmp.tile.of", total=len(core))}</small>'
+        f'</div><div class="sub">'
+        f'{tr("cmp.tile.rest", worse=worse, stable=len(core) - better - worse)}</div></div>'
     )
     return (
         f'<div class="tiles summary">{tiles}</div>'
-        + (f'<h3>Maiores ganhos</h3><ul class="best">{best}</ul>' if best else "")
+        + (f'<h3>{tr("cmp.best")}</h3><ul class="best">{best}</ul>' if best else "")
     )
 
 
 def render_compare(s: Scenario, generated_at: datetime | None = None) -> str:
-    """Monta o HTML do cenário antes × depois."""
+    """Renders the Before × After scenario as HTML."""
     generated_at = generated_at or datetime.now()
     bw, aw = s.before_window, s.after_window
     windows = (
-        f'<div class="windows"><div><span>Antes</span><b>{_d(bw[0])} – {_d(bw[1])}</b></div>'  # type: ignore[index]
+        f'<div class="windows"><div><span>{tr("cmp.before")}</span>'
+        f"<b>{_d(bw[0])} – {_d(bw[1])}</b></div>"  # type: ignore[index]
         + (
-            f"<div><span>Depois</span><b>{_d(aw[0])} – {_d(aw[1])}</b></div>"
+            f"<div><span>{tr('cmp.after')}</span><b>{_d(aw[0])} – {_d(aw[1])}</b></div>"
             if aw
-            else '<div class="pending"><span>Depois</span><b>aguardando dados</b></div>'
+            else f'<div class="pending"><span>{tr("cmp.after")}</span>'
+            f"<b>{tr('cmp.waiting')}</b></div>"
         )
         + "</div>"
     )
     pending = ""
     if s.pending and s.expected_after_end:
-        pending = (
-            '<p class="notice">O primeiro período de 28 dias inteiro depois da mudança termina em '
-            f"<b>{_d(s.expected_after_end)}</b> e deve aparecer na CrUX API alguns dias depois. "
-            "Até lá esta página registra o <b>antes</b>. O cron semanal preenche o "
-            "<b>depois</b> automaticamente.</p>"
-        )
+        pending = f'<p class="notice">{tr("cmp.pending", end=_d(s.expected_after_end))}</p>'
     by_target: dict[str, list[TargetComparison]] = {}
     for t in s.comparisons:
         by_target.setdefault(t.target, []).append(t)
     sections = "".join(_target_section(k, v, s) for k, v in by_target.items())
     return (
-        '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Antes × Depois</title>{THEME_HEAD}<style>{CSS}{CMP_CSS}{NAV_CSS}</style></head>"
+        f"<title>{tr('cmp.title')}</title>{THEME_HEAD}<style>{CSS}{CMP_CSS}{NAV_CSS}</style></head>"
         f"<body>{render_nav('compare')}<main>"
-        f'<header><div class="page-head"><h1>Antes × Depois</h1>{PRINT_BUTTON}</div>'
+        f'<header><div class="page-head"><h1>{tr("cmp.title")}</h1>{print_button()}</div>'
         f"<p class=\"lead\">{escape(s.label)}</p>{windows}"
         f"{pending}</header>"
         f"{'' if s.pending else _summary(s)}{sections}"
-        '<footer><p>Fonte: Chrome UX Report (usuários reais do Chrome). Cada coluna é o p75 de '
-        "uma janela de 28 dias. O “antes” termina antes da mudança e o “depois” começa depois "
-        "dela, para que nenhuma das duas misture os dois estados. Variações menores que 5% "
-        "(ou 0,02 no CLS) contam como estáveis. * indica que a página não tinha dados na "
-        "janela principal e foi usada a janela anterior mais próxima.</p>"
-        f"<p>Gerado em {generated_at.strftime('%d/%m/%Y %H:%M')}.</p></footer>"
+        f"<footer><p>{tr('cmp.footer', cls=num(STABLE_CLS, 2))}</p>"
+        f"<p>{tr('cmp.generated', when=fmt_datetime(generated_at))}</p></footer>"
         f"</main><script>{PRINT_JS}</script></body></html>"
     )
 
 
 def compare_payload(s: Scenario) -> dict[str, Any]:
-    """Versão JSON do cenário."""
+    """JSON version of the scenario."""
     return {
         "label": s.label,
         "before_window": [d.isoformat() for d in s.before_window or ()],

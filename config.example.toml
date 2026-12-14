@@ -1,19 +1,19 @@
-# Copie para config.toml e ajuste.
+# Copy to config.toml and adjust.
 
 [crux]
-# Nome da variável de ambiente com a chave da API (nunca coloque a chave aqui).
+# Name of the environment variable holding the API key (never put the key here).
 api_key_env = "CRUX_API_KEY"
-# Períodos semanais pedidos à History API (máximo 40, ~10 meses).
+# Weekly periods requested from the History API (max 40, ~10 months).
 period_count = 40
-# PHONE, DESKTOP, TABLET ou ALL (agregado de todos os dispositivos).
+# PHONE, DESKTOP, TABLET or ALL (aggregate of all devices).
 form_factors = ["PHONE", "DESKTOP"]
-# Origin = site inteiro (só esquema + domínio, sem caminho).
+# Origin = whole site (scheme + domain only, no path).
 origins = [
   "https://www.example.com",
 ]
-# URLs = páginas específicas (só existem no CrUX se tiverem tráfego suficiente).
+# URLs = specific pages (only present in CrUX if they have enough traffic).
 urls = [
-  # "https://www.example.com/pagina/",
+  # "https://www.example.com/page/",
 ]
 
 [storage]
@@ -23,27 +23,27 @@ database = "data/crux.sqlite"
 output_dir = "reports"
 
 [analysis]
-# Piora mínima do p75 (%) contra a mediana da baseline para virar alerta.
+# Minimum p75 regression (%) vs. the baseline median to raise an alert.
 regression_pct = 10
-# z-score robusto (mediana/MAD) mínimo para considerar a mudança fora do ruído.
+# Minimum robust z-score (median/MAD) to consider a change beyond noise.
 z_threshold = 2.0
-# Quantos períodos recentes entram no cálculo de tendência.
+# How many recent periods go into the trend calculation.
 trend_window = 8
-# Queda (pontos percentuais) na fatia de experiências "boas" que gera alerta.
+# Drop (percentage points) in the share of "good" experiences that raises an alert.
 good_share_drop_pp = 5
-# Só projeta o cruzamento de limite se ele acontecer em até N semanas.
+# Only project a threshold crossing if it happens within N weeks.
 projection_weeks = 12
 
-# Mudanças conhecidas no site. Aparecem marcadas nos gráficos, e o relatório mede o
-# efeito comparando a janela de 28 dias anterior com a primeira janela inteira depois.
+# Known site changes. They are marked on the charts, and the report measures their
+# effect by comparing the preceding 28-day window with the first full window after.
 # [[events]]
 # date = 2026-01-15
-# label = "Deploy do novo tema"
-# targets = ["https://www.example.com/pagina/"]  # opcional; padrão: todos os alvos
+# label = "New theme deploy"
+# targets = ["https://www.example.com/page/"]  # optional; default: all targets
 
-# Antes × Depois de um conjunto de mudanças próximas (menos de 28 dias entre elas).
-# "Antes" = janela que termina antes de start; "depois" = 1ª janela inteira após end.
+# Before × After for a set of close changes (less than 28 days apart).
+# "Before" = window ending before start; "after" = first full window after end.
 # [compare]
-# label = "Novo tema + CDN"
+# label = "New theme + CDN"
 # start = 2026-01-15
 # end = 2026-01-29

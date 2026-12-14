@@ -40,9 +40,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(lcp.status(2501), "ni")
         self.assertEqual(lcp.status(4001), "poor")
         self.assertIsNone(lcp.status(None))
-        self.assertEqual(lcp.format(2750), "2,75 s")
+        self.assertEqual(lcp.format(2750), "2.75 s")
         self.assertEqual(lcp.format(180), "180 ms")
-        self.assertEqual(METRICS_BY_KEY["cls"].format(0.1), "0,10")
+        self.assertEqual(METRICS_BY_KEY["cls"].format(0.1), "0.10")
         self.assertEqual(lcp.format_delta(-300), "−300 ms")
 
     def test_cwv_pass(self):
@@ -66,8 +66,8 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(r.mode, "monitoring")
         self.assertEqual(r.new_period_count, 2)
         self.assertEqual(r.insights[0].severity, "critical")
-        self.assertIn("Core Web Vitals deixou de passar", titles(r))
-        self.assertIn("LCP caiu para “Precisa melhorar”", titles(r))
+        self.assertIn("Core Web Vitals stopped passing", titles(r))
+        self.assertIn("LCP dropped to “Needs improvement”", titles(r))
         self.assertFalse(r.cwv_pass_current)
         self.assertTrue(r.cwv_pass_ref)
 
@@ -76,29 +76,29 @@ class AnalyzeTest(unittest.TestCase):
         r = analyze_series(O, "PHONE", lcp, baseline_for(lcp, 40), CFG)
         found = [i for i in r.insights if i.metric == "lcp"]
         self.assertEqual(found[0].severity, "warning")
-        self.assertIn("piorou 20%", found[0].title)
+        self.assertIn("got 20% worse", found[0].title)
 
-        # Mesmo +20%, mas a baseline é muito ruidosa: não alerta.
+        # Same +20%, but the baseline is very noisy: no alert.
         wild = make_series("lcp", noisy(1500, 40, amp=0.6) + [1800])
         r2 = analyze_series(O, "PHONE", wild, baseline_for(wild, 40), CFG)
-        self.assertFalse(any("piorou" in t for t in titles(r2)))
+        self.assertFalse(any("worse than the baseline" in t for t in titles(r2)))
 
     def test_improvement(self):
         lcp = make_series("lcp", noisy(2000, 40) + [1600])
         r = analyze_series(O, "PHONE", lcp, baseline_for(lcp, 40), CFG)
-        self.assertTrue(any(i.severity == "good" and "melhorou" in i.title for i in r.insights))
+        self.assertTrue(any(i.severity == "good" and "improved" in i.title for i in r.insights))
 
     def test_cls_change_reported_in_absolute_terms(self):
         cls = make_series("cls", [0.1] * 40 + [0.0])
         r = analyze_series(O, "PHONE", cls, baseline_for(cls, 40), CFG)
-        self.assertIn("CLS melhorou 0,10 contra a baseline", titles(r))
+        self.assertIn("CLS improved 0.10 over the baseline", titles(r))
 
     def test_good_share_drop(self):
         lcp = make_series("lcp", [2000] * 41)
         last = lcp[-1]
         lcp[-1] = replace(last, good=0.7)
         r = analyze_series(O, "PHONE", lcp, baseline_for(lcp, 40), CFG)
-        self.assertTrue(any("p.p. a menos" in t for t in titles(r)))
+        self.assertTrue(any("pp fewer good experiences" in t for t in titles(r)))
 
     def test_trend_projection(self):
         inp = make_series("inp", [150] * 34 + [150, 155, 160, 165, 170, 175, 180, 185])
@@ -106,14 +106,14 @@ class AnalyzeTest(unittest.TestCase):
         s = r.summaries["inp"]
         self.assertAlmostEqual(s.trend_per_week, 5.0)
         self.assertAlmostEqual(s.weeks_to_threshold, 3.0)
-        self.assertIn("INP em tendência de piora", titles(r))
+        self.assertIn("INP trending worse", titles(r))
 
     def test_initial_mode_excludes_overlapping_windows(self):
         lcp = make_series("lcp", [2000] * 36 + [2000, 2400, 2400, 2400])
         r = analyze_series(O, "PHONE", lcp, None, CFG)
         self.assertEqual(r.mode, "initial")
         s = r.summaries["lcp"]
-        # Referência termina antes do início da janela atual (sem sobreposição).
+        # Reference ends before the current window starts (no overlap).
         self.assertLess(s.reference[-1].last_date, s.current.first_date)
         self.assertEqual(s.ref_median, 2000)
         self.assertAlmostEqual(s.delta_pct, 20.0)
@@ -121,13 +121,13 @@ class AnalyzeTest(unittest.TestCase):
     def test_missing_current_data(self):
         lcp = make_series("lcp", [2000] * 40 + [None])
         r = analyze_series(O, "PHONE", lcp, baseline_for(lcp, 40), CFG)
-        self.assertIn("LCP: sem dados no período atual", titles(r))
-        self.assertIn("Sem mudanças significativas", titles(r))
+        self.assertIn("LCP: no data for the current period", titles(r))
+        self.assertIn("No significant changes", titles(r))
 
     def test_stable(self):
         lcp = make_series("lcp", noisy(2000, 41))
         r = analyze_series(O, "PHONE", lcp, baseline_for(lcp, 40), CFG)
-        self.assertEqual(titles(r), ["Sem mudanças significativas"])
+        self.assertEqual(titles(r), ["No significant changes"])
 
     def test_form_factor_gap(self):
         phone = make_series("lcp", [3000] * 10)
@@ -138,7 +138,7 @@ class AnalyzeTest(unittest.TestCase):
         ]
         found = compare_form_factors(a)
         self.assertEqual(len(found), 1)
-        self.assertIn("2,0×", found[0].title)
+        self.assertIn("2.0\u00d7", found[0].title)
         self.assertEqual(compare_form_factors(a[:1]), [])
 
 
@@ -156,30 +156,30 @@ class EventTest(unittest.TestCase):
         from crux_analytics.models import Event
 
         lcp = make_series("lcp", [2000] * 10)
-        ev = Event(lcp[-1].last_date + timedelta(days=3), "Cache ligado")
+        ev = Event(lcp[-1].last_date + timedelta(days=3), "Cache enabled")
         r = analyze_series(O, "PHONE", lcp, None, CFG, (ev,))
         self.assertEqual(r.events, [ev])
-        found = [i for i in r.insights if "Cache ligado" in i.title]
-        self.assertIn("aguardando dados", found[0].title)
+        found = [i for i in r.insights if "Cache enabled" in i.title]
+        self.assertIn("waiting for data", found[0].title)
 
     def test_event_effect_uses_non_overlapping_windows(self):
         from datetime import timedelta
 
         from crux_analytics.models import Event
 
-        # 10 semanas a 1800 ms, depois 6 semanas a 1200 ms.
+        # 10 weeks at 1800 ms, then 6 weeks at 1200 ms.
         ttfb = make_series("ttfb", [1800] * 10 + [1500, 1350, 1250] + [1200] * 3)
-        ev = Event(ttfb[9].last_date + timedelta(days=1), "Cache ligado")
+        ev = Event(ttfb[9].last_date + timedelta(days=1), "Cache enabled")
         r = analyze_series(O, "PHONE", ttfb, None, CFG, (ev,))
-        found = [i for i in r.insights if "Cache ligado" in i.title][0]
+        found = [i for i in r.insights if "Cache enabled" in i.title][0]
         self.assertEqual(found.severity, "good")
-        self.assertIn("TTFB −33% (1,80 s → 1,20 s)", found.detail)
+        self.assertIn("TTFB −33% (1.80 s → 1.20 s)", found.detail)
 
     def test_event_targets_filter(self):
         from datetime import date
 
         from crux_analytics.models import Event
 
-        ev = Event(date(2026, 1, 1), "x", ("https://outro.test",))
+        ev = Event(date(2026, 1, 1), "x", ("https://other.test",))
         r = analyze_series(O, "PHONE", make_series("lcp", [2000] * 5), None, CFG, (ev,))
         self.assertEqual(r.events, [])
